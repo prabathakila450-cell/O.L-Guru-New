@@ -178,6 +178,7 @@ import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -186,6 +187,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -456,69 +460,55 @@ fun isUserApprovedForGrade(user: UserAccount?, grade: String, isAdmin: Boolean):
 }
 
 fun isAuthorizedAdminUser(phoneOrEmail: String?): Boolean {
-  if (phoneOrEmail.isNullOrBlank()) return false
-  val clean = phoneOrEmail.trim().lowercase().replace(" ", "").replace("-", "")
-  return clean == "0772843861" || clean == "0717136085" || clean == "prabathakila450@gmail.com" ||
-         clean == "+94772843861" || clean == "+94717136085" || clean == "94772843861" || clean == "94717136085"
+  return AdminSessionManager.isAuthorizedAdminPhoneOrEmail(phoneOrEmail)
 }
 
-fun isValidAdminStep2Credentials(username: String?, nic: String?, pass: String?): Boolean {
-  if (username.isNullOrBlank() || pass.isNullOrBlank() || nic.isNullOrBlank()) return false
-  val cleanUser = username.trim().lowercase().replace(" ", "").replace(".", "")
-  val cleanNic = nic.trim().uppercase().replace(" ", "").replace("-", "")
-  val cleanPass = pass.trim()
-  val isUserValid = cleanUser == "akilaprabhathdisanayaka" ||
-                    cleanUser == "akilaprabhathdissanayaka" ||
-                    cleanUser == "akilaprabhathdissanayake" ||
-                    cleanUser == "akilaprabhath" ||
-                    cleanUser == "අකිලප්‍රභාත්දිසානායක" ||
-                    cleanUser == "අකිලප්‍රභාත්"
-  val isNicValid = cleanNic == "200214203683"
-  val isPassValid = cleanPass == "A20020521PD"
-  return isUserValid && isNicValid && isPassValid
+fun isValidAdminStep2Credentials(
+  username: String?,
+  nic: String?,
+  pass: String?,
+  customMasterPassword: String? = null
+): Boolean {
+  return AdminSessionManager.isValidStep2Credentials(username, nic, pass, customMasterPassword)
 }
 
-fun isValidAdminBarUnlockCredentials(username: String?, nic: String?, pass: String?): Boolean {
-  if (username.isNullOrBlank() || pass.isNullOrBlank() || nic.isNullOrBlank()) return false
-  if (isValidAdminStep2Credentials(username, nic, pass)) return true
-  val cleanUser = username.trim().replace("\\s+".toRegex(), " ")
-  val cleanNic = nic.trim().uppercase().replace(" ", "").replace("-", "")
-  val cleanPass = pass.trim()
-  val isUserValid = cleanUser.equals("I Love you", ignoreCase = true) ||
-                    cleanUser.equals("akilaprabhath", ignoreCase = true) ||
-                    cleanUser.equals("akilaprabhathdisanayaka", ignoreCase = true) ||
-                    cleanUser.equals("akilaprabhathdissanayaka", ignoreCase = true) ||
-                    cleanUser.equals("akilaprabhathdissanayake", ignoreCase = true) ||
-                    cleanUser.equals("අකිලප්‍රභාත්", ignoreCase = true) ||
-                    cleanUser.equals("අකිලප්‍රභාත්දිසානායක", ignoreCase = true)
-  val isNicValid = cleanNic == "200214203683"
-  val isPassValid = cleanPass == "Umma" || cleanPass == "A20020521PD"
-  return isUserValid && isNicValid && isPassValid
+fun isValidAdminBarUnlockCredentials(
+  username: String?,
+  nic: String?,
+  pass: String?,
+  customMasterPassword: String? = null
+): Boolean {
+  return AdminSessionManager.isValidBarUnlockStep2Credentials(username, nic, pass, customMasterPassword)
 }
 
-fun isValidAdminBarUnlockCredentials(phoneOrEmail: String?, username: String?, nic: String?, pass: String?): Boolean {
-  val isPhoneValid = phoneOrEmail.isNullOrBlank() || isAuthorizedAdminUser(phoneOrEmail)
-  return isPhoneValid && isValidAdminBarUnlockCredentials(username, nic, pass)
+fun isValidAdminBarUnlockCredentials(
+  phoneOrEmail: String?,
+  username: String?,
+  nic: String?,
+  pass: String?,
+  customMasterPassword: String? = null
+): Boolean {
+  if (phoneOrEmail.isNullOrBlank() || !isAuthorizedAdminUser(phoneOrEmail)) return false
+  return isValidAdminBarUnlockCredentials(username, nic, pass, customMasterPassword)
 }
 
 fun saveAdminMasterPassword(context: Context, pass: String) {
   val prefs = context.getSharedPreferences("app_user_auth_store", Context.MODE_PRIVATE)
-  prefs.edit().putString("admin_master_password", pass).apply()
+  prefs.edit().putString("admin_master_password", pass).commit()
 }
 
 fun getAdminMasterPassword(context: Context): String {
-  val prefs = context.getSharedPreferences("app_user_auth_store", Context.MODE_PRIVATE)
-  return prefs.getString("admin_master_password", null) ?: "A20020521PD"
+  return AdminSessionManager.getSavedAdminMasterPassword(context)
 }
 
 fun setAdminSessionActive(context: Context, active: Boolean) {
-  val prefs = context.getSharedPreferences("app_user_auth_store", Context.MODE_PRIVATE)
-  prefs.edit().putBoolean("is_admin_session_active", active).apply()
+  if (!active) {
+    AdminSessionManager.clearAdminSession(context)
+  }
 }
 
 fun isAdminSessionActive(context: Context): Boolean {
-  val prefs = context.getSharedPreferences("app_user_auth_store", Context.MODE_PRIVATE)
-  return prefs.getBoolean("is_admin_session_active", false)
+  return AdminSessionManager.hasValidPersistedSession(context)
 }
 
 fun saveGitHubShareUrl(context: Context, url: String) {
@@ -809,7 +799,9 @@ class MainActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
 
     window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.parseColor("#F8FAFC")))
-    AppSecurityManager.applyScreenProtection(this, !AppSecurityManager.isAdminSession)
+    val hasVerifiedAdmin = AdminSessionManager.hasValidPersistedSession(this)
+    AppSecurityManager.isAdminSession = hasVerifiedAdmin
+    AppSecurityManager.applyScreenProtection(this, !hasVerifiedAdmin)
 
     // Register active clipboard purge listener: completely block and wipe copying for non-admin users
     try {
@@ -955,8 +947,27 @@ fun StudentPortalApp() {
     list
   }
 
-  var loggedInUser by remember { mutableStateOf<UserAccount?>(null) }
-  var isAdminAuthenticated by remember { mutableStateOf(false) }
+  val restoredAdminSession = remember { AdminSessionManager.restoreVerifiedAdminSession(context) }
+  val initialRestoredAdminAccount = remember(restoredAdminSession) {
+    restoredAdminSession?.let { session ->
+      registeredUsers.find {
+        it.usernameOrPhone.trim().equals(session.identifier.trim(), ignoreCase = true)
+      } ?: registeredUsers.find { isAuthorizedAdminUser(it.usernameOrPhone) }
+        ?: UserAccount(
+          id = "3",
+          fullName = "අකිල ප්‍රභාත් දිසානායක (Admin)",
+          usernameOrPhone = session.identifier,
+          password = getAdminMasterPassword(context),
+          isApproved = true,
+          paymentStatus = "Approved",
+          requestedGradePackage = "10 සහ 11 ශ්‍රේණි (Grade 10 & 11 O/L)",
+          approvedGrades = listOf("10", "11", "10 ශ්‍රේණිය", "11 ශ්‍රේණිය")
+        )
+    }
+  }
+  var loggedInUser by remember { mutableStateOf<UserAccount?>(initialRestoredAdminAccount) }
+  var isAdminAuthenticated by remember { mutableStateOf(restoredAdminSession != null) }
+  // Admin Bar ALWAYS defaults to LOCKED in memory on initial load and after restarts/reloads.
   var isAdminBarUnlocked by remember { mutableStateOf(false) }
   var showAdminBarUnlockDialog by remember { mutableStateOf(false) }
   var showExpiredStudentsDialog by remember { mutableStateOf(false) }
@@ -989,18 +1000,14 @@ fun StudentPortalApp() {
         val currentEmail = try {
           com.google.firebase.Firebase.auth.currentUser?.email
         } catch (_: Throwable) { null }
-        if (!currentEmail.isNullOrBlank() && isAuthorizedAdminUser(currentEmail)) {
-          val adminAcc = registeredUsers.find {
-            it.usernameOrPhone.trim().equals(currentEmail.trim(), ignoreCase = true)
-          } ?: registeredUsers.find { isAuthorizedAdminUser(it.usernameOrPhone) }
-          if (adminAcc != null) {
-            loggedInUser = adminAcc
-            isAdminAuthenticated = true
-            setAdminSessionActive(context, true)
-            AppSecurityManager.isAdminSession = true
-            saveLoggedInUserPhone(context, adminAcc.usernameOrPhone)
-          }
-        } else if (!currentEmail.isNullOrBlank() && loggedInUser == null) {
+        // Strict Security: Google Sign-In / cached Firebase email NEVER grants or bypasses Admin access.
+        // Only student auto-restore is permitted here when no verified Admin session is active.
+        if (!isAdminAuthenticated &&
+          !AdminSessionManager.hasValidPersistedSession(context) &&
+          !currentEmail.isNullOrBlank() &&
+          !isAuthorizedAdminUser(currentEmail) &&
+          loggedInUser == null
+        ) {
           val (currDevId, currDevName) = getDeviceIdentifier(context)
           val studentAcc = registeredUsers.find {
             !isAuthorizedAdminUser(it.usernameOrPhone) &&
@@ -1194,7 +1201,7 @@ fun StudentPortalApp() {
     }
   }
 
-  // Sync Security Policies dynamically with authentication role
+  // Sync Security Policies dynamically with authentication role (NEVER wipe persisted Admin session on startup)
   LaunchedEffect(isAdminAuthenticated) {
     AppSecurityManager.isAdminSession = isAdminAuthenticated
     if (!isAdminAuthenticated) {
@@ -1207,20 +1214,18 @@ fun StudentPortalApp() {
   }
 
   LaunchedEffect(loggedInUser) {
-    val isAdmin = loggedInUser?.let { isAuthorizedAdminUser(it.usernameOrPhone) } ?: false
+    val hasValidSession = AdminSessionManager.hasValidPersistedSession(context)
+    val isAdmin = loggedInUser?.let { isAuthorizedAdminUser(it.usernameOrPhone) } == true && hasValidSession
     isAdminAuthenticated = isAdmin
     if (!isAdmin) {
       isAdminBarUnlocked = false
       showAdminBarUnlockDialog = false
     }
-    setAdminSessionActive(context, isAdmin)
     AppSecurityManager.isAdminSession = isAdmin
     (context as? Activity)?.let { act ->
       AppSecurityManager.enforceSecurityForUser(act, isAdmin, AppSecurityManager.isCleanHomeScreenActive)
     }
   }
-  
-
 
   var showAuthRequiredDialog by remember { mutableStateOf(false) }
   var authDialogInitialTab by remember { mutableStateOf(0) }
@@ -1252,52 +1257,51 @@ fun StudentPortalApp() {
   var showScienceDiagramsReaderGlobal by remember { mutableStateOf(false) }
   var scienceDiagramsGlobalInitialPage by remember { mutableStateOf(1) }
 
-  // Automatic Device & Phone Verification on Launch (Zero-Friction Direct Auto-Login for Approved Users)
+  fun lockAdminBarAndPanels() {
+    isAdminBarUnlocked = false
+    showAdminBarUnlockDialog = false
+    showAdminDashboardMasterDialog = false
+    showExpiredStudentsDialog = false
+    adminDashboardInitialFilter = "ALL"
+  }
+
+  fun performAdminLogout() {
+    lockAdminBarAndPanels()
+    isAdminAuthenticated = false
+    loggedInUser = null
+    AdminSessionManager.clearAdminSession(context)
+    AppSecurityManager.isAdminSession = false
+    (context as? Activity)?.let { act ->
+      AppSecurityManager.enforceSecurityForUser(act, false, AppSecurityManager.isCleanHomeScreenActive)
+    }
+    val cm = CredentialManager.create(context.findActivity() ?: context)
+    coroutineScope.launch {
+      kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+        try {
+          cm.clearCredentialState(ClearCredentialStateRequest())
+        } catch (_: Throwable) {}
+        try {
+          com.google.firebase.Firebase.auth.signOut()
+        } catch (_: Throwable) {}
+      }
+    }
+    Toast.makeText(context, "ඇඩ්මින් ගිණුමෙන් සාර්ථකව ඉවත් විය.", Toast.LENGTH_SHORT).show()
+  }
+
+  // Automatic Device, Student & Verified Admin Session Restoration on Launch
   LaunchedEffect(Unit) {
     val (currDevId, currDevName) = getDeviceIdentifier(context)
-    val savedPhone = getSavedLoggedInUserPhone(context)
+    val persistedAdmin = AdminSessionManager.restoreVerifiedAdminSession(context)
 
-    var matchingUser: UserAccount? = null
-
-    // 1. Check by saved logged in phone number
-    if (!savedPhone.isNullOrBlank()) {
-      val candidate = registeredUsers.find { 
-        it.usernameOrPhone.trim().equals(savedPhone.trim(), ignoreCase = true)
-      }
-      // Strict defense: Admin auto-login requires active Admin session; students require matching device hardware
-      if (candidate != null && isAuthorizedAdminUser(candidate.usernameOrPhone) && !isAdminSessionActive(context)) {
-        saveLoggedInUserPhone(context, null)
-        matchingUser = null
-      } else if (candidate != null && !isAuthorizedAdminUser(candidate.usernameOrPhone) && candidate.boundDeviceId != null && candidate.boundDeviceId != currDevId) {
-        saveLoggedInUserPhone(context, null)
-        matchingUser = null
-      } else {
-        matchingUser = candidate
-      }
-    }
-
-    // 2. Check by bound device identifier on physical phones (Students only - including pending & expired so status locks strictly)
-    if (matchingUser == null && !AppSecurityManager.isDeviceEmulator()) {
-      matchingUser = registeredUsers.find {
-        !isAuthorizedAdminUser(it.usernameOrPhone) && it.boundDeviceId == currDevId
-      }
-    }
-
-    // Check if matching student is expired (6 months completed)
-    val isExpiredStudentDetected = matchingUser != null &&
-      matchingUser.isApprovalExpired() &&
-      !isAuthorizedAdminUser(matchingUser.usernameOrPhone)
-
-    // Admin authentication verification: ONLY restore if explicitly saved as authorized admin with active session
-    val isExplicitSavedAdmin = !savedPhone.isNullOrBlank() && isAuthorizedAdminUser(savedPhone) && isAdminSessionActive(context)
-    if (!isExpiredStudentDetected && matchingUser == null && isExplicitSavedAdmin) {
-      setAdminSessionActive(context, true)
-      matchingUser = registeredUsers.find { isAuthorizedAdminUser(it.usernameOrPhone) }
+    if (persistedAdmin != null) {
+      val adminUser = registeredUsers.find {
+        it.usernameOrPhone.trim().equals(persistedAdmin.identifier, ignoreCase = true)
+      } ?: registeredUsers.find { isAuthorizedAdminUser(it.usernameOrPhone) }
         ?: UserAccount(
           id = "3",
           fullName = "අකිල ප්‍රභාත් දිසානායක (Admin)",
-          usernameOrPhone = savedPhone!!,
-          password = "A20020521PD",
+          usernameOrPhone = persistedAdmin.identifier,
+          password = getAdminMasterPassword(context),
           isApproved = true,
           paymentStatus = "Approved",
           requestedGradePackage = "10 සහ 11 ශ්‍රේණි (Grade 10 & 11 O/L)",
@@ -1305,7 +1309,57 @@ fun StudentPortalApp() {
           boundDeviceId = currDevId,
           boundDeviceName = currDevName
         )
+      val verifiedAdminUser = adminUser.copy(
+        boundDeviceId = adminUser.boundDeviceId ?: currDevId,
+        boundDeviceName = adminUser.boundDeviceName ?: currDevName,
+        boundDate = adminUser.boundDate ?: "2026-08-20",
+        isApproved = true
+      )
+      val idx = registeredUsers.indexOf(adminUser)
+      if (idx >= 0) {
+        registeredUsers[idx] = verifiedAdminUser
+      } else {
+        registeredUsers.add(verifiedAdminUser)
+      }
+      loggedInUser = verifiedAdminUser
+      isAdminAuthenticated = true
+      isAdminBarUnlocked = false
+      AppSecurityManager.isAdminSession = true
+      saveLoggedInUserPhone(context, verifiedAdminUser.usernameOrPhone)
+      saveUsersToPreferences(context, registeredUsers.toList())
+      Toast.makeText(context, "✨ සාදරයෙන් පිළිගනිමු ${verifiedAdminUser.fullName}! (👑 ඇඩ්මින් පාලනය)", Toast.LENGTH_SHORT).show()
+      return@LaunchedEffect
     }
+
+    val savedPhone = getSavedLoggedInUserPhone(context)
+    var matchingUser: UserAccount? = null
+
+    // 1. Check by saved logged in student phone number (never grant Admin without verified session)
+    if (!savedPhone.isNullOrBlank()) {
+      val candidate = registeredUsers.find {
+        it.usernameOrPhone.trim().equals(savedPhone.trim(), ignoreCase = true)
+      }
+      if (isAuthorizedAdminUser(savedPhone) || (candidate != null && isAuthorizedAdminUser(candidate.usernameOrPhone))) {
+        saveLoggedInUserPhone(context, null)
+        matchingUser = null
+      } else if (candidate != null && candidate.boundDeviceId != null && candidate.boundDeviceId != currDevId) {
+        saveLoggedInUserPhone(context, null)
+        matchingUser = null
+      } else {
+        matchingUser = candidate
+      }
+    }
+
+    // 2. Check by bound device identifier on physical phones (Students only)
+    if (matchingUser == null && !AppSecurityManager.isDeviceEmulator()) {
+      matchingUser = registeredUsers.find {
+        !isAuthorizedAdminUser(it.usernameOrPhone) && it.boundDeviceId == currDevId
+      }
+    }
+
+    val isExpiredStudentDetected = matchingUser != null &&
+      matchingUser.isApprovalExpired() &&
+      !isAuthorizedAdminUser(matchingUser.usernameOrPhone)
 
     if (isExpiredStudentDetected) {
       Toast.makeText(
@@ -1315,14 +1369,11 @@ fun StudentPortalApp() {
       ).show()
     }
 
-    // 3. Restore student/admin session state without wiping approvalTimestamp or expired status
-    if (matchingUser != null) {
-      val isThisAdmin = isAuthorizedAdminUser(matchingUser.usernameOrPhone)
+    if (matchingUser != null && !isAuthorizedAdminUser(matchingUser.usernameOrPhone)) {
       val verifiedUser = matchingUser.copy(
         boundDeviceId = matchingUser.boundDeviceId ?: currDevId,
         boundDeviceName = matchingUser.boundDeviceName ?: currDevName,
-        boundDate = matchingUser.boundDate ?: "2026-08-20",
-        isApproved = if (isThisAdmin) true else matchingUser.isApproved
+        boundDate = matchingUser.boundDate ?: "2026-08-20"
       )
       val idx = registeredUsers.indexOf(matchingUser)
       if (idx >= 0) {
@@ -1331,15 +1382,11 @@ fun StudentPortalApp() {
         registeredUsers.add(verifiedUser)
       }
       loggedInUser = verifiedUser
-      isAdminAuthenticated = isThisAdmin
-      if (!isThisAdmin) {
-        saveRegisteredDevicePhone(context, verifiedUser.usernameOrPhone)
-      }
+      isAdminAuthenticated = false
+      saveRegisteredDevicePhone(context, verifiedUser.usernameOrPhone)
       saveLoggedInUserPhone(context, verifiedUser.usernameOrPhone)
       saveUsersToPreferences(context, registeredUsers.toList())
-      if (isThisAdmin) {
-        Toast.makeText(context, "✨ සාදරයෙන් පිළිගනිමු ${verifiedUser.fullName}! (👑 ඇඩ්මින් පාලනය)", Toast.LENGTH_SHORT).show()
-      } else if (verifiedUser.isApproved && !verifiedUser.isApprovalExpired()) {
+      if (verifiedUser.isApproved && !verifiedUser.isApprovalExpired()) {
         Toast.makeText(context, "✨ සාදරයෙන් පිළිගනිමු ${verifiedUser.fullName}! (🎓 ශිෂ්‍ය ගිණුම)", Toast.LENGTH_SHORT).show()
       } else if (!verifiedUser.isApproved) {
         Toast.makeText(context, "⏳ ඔබගේ ඇඩ්මින් අනුමැති ඉල්ලීම පොරොත්තු ලේඛනයේ පවතී.", Toast.LENGTH_SHORT).show()
@@ -1358,6 +1405,29 @@ fun StudentPortalApp() {
   var selectedSectionIndex by remember { mutableStateOf(0) } // 0: සියල්ල, 1: විෂයන්, 2: කෙටි සටහන්, 3: ප්‍රශ්න පත්‍ර
   var selectedTabNav by remember { mutableStateOf(0) }
   var activeDetailTitle by remember { mutableStateOf<String?>(null) }
+
+  // Auto-lock Admin Bar immediately whenever user navigates away from HOME or switches bottom tabs
+  LaunchedEffect(currentScreen, selectedTabNav) {
+    if (currentScreen != "HOME" || selectedTabNav != 0) {
+      if (isAdminBarUnlocked || showAdminBarUnlockDialog || showAdminDashboardMasterDialog || showExpiredStudentsDialog) {
+        lockAdminBarAndPanels()
+      }
+    }
+  }
+
+  // Auto-lock Admin Bar immediately whenever app goes to background (ON_STOP)
+  val lifecycleOwner = LocalLifecycleOwner.current
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_STOP) {
+        lockAdminBarAndPanels()
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose {
+      lifecycleOwner.lifecycle.removeObserver(observer)
+    }
+  }
   var isVideoModal by remember { mutableStateOf(false) }
   var selectedItemPdfUri by remember { mutableStateOf<String?>(null) }
   var activeSpecialFeatureSection by remember { mutableStateOf<SpecialFeatureSection?>(null) }
@@ -2647,7 +2717,11 @@ fun StudentPortalApp() {
               showNotificationCenterDialog = true
             },
             onAdminDashboardClick = {
-              showAdminDashboardMasterDialog = true
+              if (isAdminBarUnlocked) {
+                showAdminDashboardMasterDialog = true
+              } else {
+                showAdminBarUnlockDialog = true
+              }
             }
           )
 
@@ -2664,7 +2738,7 @@ fun StudentPortalApp() {
             Spacer(modifier = Modifier.height(6.dp))
           }
 
-          // Dedicated Admin Control Bar (ONLY visible to Admin, fully unlocked only via Step 2 Username & Password)
+          // Dedicated Admin Control Bar (ONLY visible to Admin, fully unlocked only via strict 4-field validation)
           if (isAdminAuthenticated) {
             if (isAdminBarUnlocked) {
               var isRefreshingAdminBarCloud by remember { mutableStateOf(false) }
@@ -2681,9 +2755,10 @@ fun StudentPortalApp() {
                   showAdminDashboardMasterDialog = true
                 },
                 onLockBar = {
-                  isAdminBarUnlocked = false
+                  lockAdminBarAndPanels()
                   Toast.makeText(context, "🔒 ඇඩ්මින් බාර් එක අගුළුලන ලදී (Admin Bar Locked)", Toast.LENGTH_SHORT).show()
                 },
+                onLogoutAdmin = { performAdminLogout() },
                 isRefreshingCloud = isRefreshingAdminBarCloud || adminBarCloudWaitVisible,
                 onRefreshCloud = {
                   if (!isRefreshingAdminBarCloud && !adminBarCloudWaitVisible) {
@@ -2726,12 +2801,13 @@ fun StudentPortalApp() {
               )
               Spacer(modifier = Modifier.height(6.dp))
             } else {
-              // 2-Step Security: Admin Bar is locked until Step 2 Username & Password are provided
+              // Strict Security: Admin Bar is ALWAYS locked by default until full 4-field verification passes
               AdminBarLockedSecurityBanner(
                 adminIdentifier = loggedInUser?.usernameOrPhone ?: "",
                 onUnlockClick = {
                   showAdminBarUnlockDialog = true
-                }
+                },
+                onLogoutClick = { performAdminLogout() }
               )
               Spacer(modifier = Modifier.height(6.dp))
             }
@@ -3688,27 +3764,51 @@ fun StudentPortalApp() {
         LoginAndApprovalDialog(
           registeredUsers = registeredUsers,
           initialTab = authDialogInitialTab,
+          isAdminAuthenticated = isAdminAuthenticated,
+          currentAdminIdentifier = loggedInUser?.usernameOrPhone?.takeIf { isAdminAuthenticated },
           onLoginSuccess = { user ->
-            loggedInUser = user
-            val isUserAdmin = isAuthorizedAdminUser(user.usernameOrPhone)
-            isAdminAuthenticated = isUserAdmin
-            setAdminSessionActive(context, isUserAdmin)
-            AppSecurityManager.isAdminSession = isUserAdmin
-            saveLoggedInUserPhone(context, user.usernameOrPhone)
-            saveUsersToPreferencesAsync(context, registeredUsers.toList())
-            showAuthRequiredDialog = false
+            // Student login path NEVER escalates to Admin
+            if (isAuthorizedAdminUser(user.usernameOrPhone)) {
+              Toast.makeText(context, "❌ ඇඩ්මින් ප්‍රවේශය සඳහා සියලුම ඇඩ්මින් සත්‍යාපන පියවර සම්පූර්ණ කරන්න.", Toast.LENGTH_LONG).show()
+            } else {
+              loggedInUser = user
+              isAdminAuthenticated = false
+              isAdminBarUnlocked = false
+              AppSecurityManager.isAdminSession = false
+              saveLoggedInUserPhone(context, user.usernameOrPhone)
+              saveUsersToPreferencesAsync(context, registeredUsers.toList())
+              showAuthRequiredDialog = false
+            }
           },
-          onAdminLoginSuccess = {
+          onAdminLoginSuccess = { verifiedIdentifier ->
+            if (!AdminSessionManager.hasValidPersistedSession(context) || !isAuthorizedAdminUser(verifiedIdentifier)) {
+              Toast.makeText(context, "❌ ඇඩ්මින් සත්‍යාපනය අසාර්ථකයි.", Toast.LENGTH_LONG).show()
+              return@LoginAndApprovalDialog
+            }
             val adminAcc = registeredUsers.find {
-              val email = try { com.google.firebase.Firebase.auth.currentUser?.email } catch (_: Throwable) { null }
-              !email.isNullOrBlank() && it.usernameOrPhone.trim().equals(email.trim(), ignoreCase = true)
+              it.usernameOrPhone.trim().equals(verifiedIdentifier.trim(), ignoreCase = true)
             } ?: registeredUsers.find { isAuthorizedAdminUser(it.usernameOrPhone) }
-              ?: UserAccount("3", "අකිල ප්‍රභාත් දිසානායක (Admin)", "prabathakila450@gmail.com", "A20020521PD", isApproved = true, paymentStatus = "Approved", requestedGradePackage = "10 සහ 11 ශ්‍රේණි (Grade 10 & 11 O/L)", approvedGrades = listOf("10", "11", "10 ශ්‍රේණිය", "11 ශ්‍රේණිය"))
+              ?: UserAccount(
+                id = "3",
+                fullName = "අකිල ප්‍රභාත් දිසානායක (Admin)",
+                usernameOrPhone = verifiedIdentifier,
+                password = getAdminMasterPassword(context),
+                isApproved = true,
+                paymentStatus = "Approved",
+                requestedGradePackage = "10 සහ 11 ශ්‍රේණි (Grade 10 & 11 O/L)",
+                approvedGrades = listOf("10", "11", "10 ශ්‍රේණිය", "11 ශ්‍රේණිය")
+              )
             loggedInUser = adminAcc
             isAdminAuthenticated = true
-            setAdminSessionActive(context, true)
+            // Always keep Admin Bar LOCKED initially even immediately after login
+            isAdminBarUnlocked = false
+            showAdminBarUnlockDialog = false
             AppSecurityManager.isAdminSession = true
             saveLoggedInUserPhone(context, adminAcc.usernameOrPhone)
+            showAuthRequiredDialog = false
+          },
+          onLogoutAdmin = {
+            performAdminLogout()
             showAuthRequiredDialog = false
           },
           onDismiss = { showAuthRequiredDialog = false },
@@ -3803,8 +3903,7 @@ fun StudentPortalApp() {
           stagedContentItems = stagedContentItems,
           initialFilter = adminDashboardInitialFilter,
           onDismiss = {
-            showAdminDashboardMasterDialog = false
-            adminDashboardInitialFilter = "ALL"
+            lockAdminBarAndPanels()
           },
           onUsersUpdated = {
             saveUsersToPreferences(context, registeredUsers.toList())
@@ -3816,24 +3915,7 @@ fun StudentPortalApp() {
             }
           },
           onLogoutAdmin = {
-            isAdminAuthenticated = false
-            isAdminBarUnlocked = false
-            showAdminBarUnlockDialog = false
-            loggedInUser = null
-            setAdminSessionActive(context, false)
-            saveLoggedInUserPhone(context, null)
-            showAdminDashboardMasterDialog = false
-            val cm = CredentialManager.create(context.findActivity() ?: context)
-            coroutineScope.launch {
-              kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                try {
-                  cm.clearCredentialState(ClearCredentialStateRequest())
-                } catch (_: Throwable) {}
-                try {
-                  com.google.firebase.Firebase.auth.signOut()
-                } catch (_: Throwable) {}
-              }
-            }
+            performAdminLogout()
           },
           onPreviewReceipt = { uriStr ->
             previewReceiptTarget = ReceiptPreviewTarget(uri = uriStr)
@@ -3881,7 +3963,9 @@ fun StudentPortalApp() {
       if (showExpiredStudentsDialog && isAdminAuthenticated && isAdminBarUnlocked) {
         ExpiredStudentsListDialog(
           registeredUsers = registeredUsers,
-          onDismiss = { showExpiredStudentsDialog = false },
+          onDismiss = {
+            lockAdminBarAndPanels()
+          },
           onUsersUpdated = {
             saveUsersToPreferences(context, registeredUsers.toList())
           }
@@ -6071,6 +6155,7 @@ fun AdminControlBannerBar(
   onOpenDashboard: (String) -> Unit,
   onOpenExpiredList: () -> Unit,
   onLockBar: (() -> Unit)? = null,
+  onLogoutAdmin: (() -> Unit)? = null,
   isRefreshingCloud: Boolean = false,
   onRefreshCloud: (() -> Unit)? = null,
   modifier: Modifier = Modifier
@@ -6277,6 +6362,41 @@ fun AdminControlBannerBar(
         }
       }
 
+      if (onLogoutAdmin != null) {
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.End
+        ) {
+          Surface(
+            onClick = onLogoutAdmin,
+            shape = RoundedCornerShape(8.dp),
+            color = Color(0xFF1E293B),
+            border = BorderStroke(1.dp, Color(0xFFEF4444)),
+            modifier = Modifier.testTag("admin_bar_logout_action_button")
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              Icon(
+                imageVector = Icons.Default.ExitToApp,
+                contentDescription = "ඇඩ්මින් Logout",
+                tint = Color(0xFFFCA5A5),
+                modifier = Modifier.size(13.dp)
+              )
+              Spacer(modifier = Modifier.width(4.dp))
+              Text(
+                text = "ඇඩ්මින් Logout",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFFFCA5A5)
+              )
+            }
+          }
+        }
+      }
+
       // Dedicated High-Priority Alert Strip in Admin Bar for New Pending Approvals
       if (pendingCount > 0) {
         Spacer(modifier = Modifier.height(8.dp))
@@ -6377,12 +6497,13 @@ fun AdminControlBannerBar(
 }
 
 /**
- * Security Banner shown to verified Admin (Step 1 passed) when Admin Bar is still locked (Step 2 pending).
+ * Security Banner shown to verified Admin when Admin Bar is locked (default on load/restart/return).
  */
 @Composable
 fun AdminBarLockedSecurityBanner(
   adminIdentifier: String,
   onUnlockClick: () -> Unit,
+  onLogoutClick: (() -> Unit)? = null,
   modifier: Modifier = Modifier
 ) {
   Card(
@@ -6435,7 +6556,7 @@ fun AdminBarLockedSecurityBanner(
               color = Color(0xFF1E293B)
             ) {
               Text(
-                text = "Step 2",
+                text = "Locked",
                 fontSize = 9.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color(0xFFFBBF24),
@@ -6445,10 +6566,10 @@ fun AdminBarLockedSecurityBanner(
           }
           Spacer(modifier = Modifier.height(2.dp))
           Text(
-            text = "පරිපාලන තීරුව විවෘත කිරීමට ඇඩ්මින් විස්තර ඇතුළත් කරන්න",
+            text = "පරිපාලන තීරුව විවෘත කිරීමට ඇඩ්මින් විස්තර සහ මුරපදය ඇතුළත් කරන්න",
             fontSize = 10.5.sp,
             color = Color(0xFFCBD5E1),
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
           )
         }
@@ -6456,34 +6577,61 @@ fun AdminBarLockedSecurityBanner(
 
       Spacer(modifier = Modifier.width(8.dp))
 
-      Button(
-        onClick = onUnlockClick,
-        shape = RoundedCornerShape(8.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-        modifier = Modifier.testTag("unlock_admin_bar_button")
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
       ) {
-        Icon(
-          imageVector = Icons.Default.LockOpen,
-          contentDescription = "Unlock",
-          tint = Color.White,
-          modifier = Modifier.size(14.dp)
-        )
-        Spacer(modifier = Modifier.width(4.dp))
-        Text(
-          text = "Unlock",
-          fontSize = 11.sp,
-          fontWeight = FontWeight.Bold,
-          color = Color.White
-        )
+        Button(
+          onClick = onUnlockClick,
+          shape = RoundedCornerShape(8.dp),
+          colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+          modifier = Modifier.testTag("unlock_admin_bar_button")
+        ) {
+          Icon(
+            imageVector = Icons.Default.LockOpen,
+            contentDescription = "Unlock",
+            tint = Color.White,
+            modifier = Modifier.size(14.dp)
+          )
+          Spacer(modifier = Modifier.width(4.dp))
+          Text(
+            text = "Unlock",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.White
+          )
+        }
+
+        if (onLogoutClick != null) {
+          Surface(
+            onClick = onLogoutClick,
+            shape = RoundedCornerShape(8.dp),
+            color = Color(0xFF1E293B),
+            border = BorderStroke(1.dp, Color(0xFFEF4444)),
+            modifier = Modifier.testTag("admin_locked_bar_logout_button")
+          ) {
+            Box(
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+              contentAlignment = Alignment.Center
+            ) {
+              Icon(
+                imageVector = Icons.Default.ExitToApp,
+                contentDescription = "ඇඩ්මින් Logout",
+                tint = Color(0xFFFCA5A5),
+                modifier = Modifier.size(16.dp)
+              )
+            }
+          }
+        }
       }
     }
   }
 }
 
 /**
- * Step 2 Unlock Dialog for Admin Bar & Administrative Operations.
- * Requires Username: "I Love you", NIC: "200214203683", and Password: "Umma".
+ * Strict 4-field Unlock Dialog for Admin Bar & Administrative Operations.
+ * Starts completely blank with zero pre-filled credentials and clears memory on exit.
  */
 @Composable
 fun AdminBarUnlockDialog(
@@ -6491,15 +6639,26 @@ fun AdminBarUnlockDialog(
   onDismiss: () -> Unit,
   onUnlockSuccess: () -> Unit
 ) {
-  var phoneInput by remember { mutableStateOf(if (adminPhoneOrEmail.isNotBlank()) adminPhoneOrEmail else "0772843861") }
+  val context = LocalContext.current
+  var phoneInput by remember { mutableStateOf("") }
   var usernameInput by remember { mutableStateOf("") }
   var nicInput by remember { mutableStateOf("") }
   var passwordInput by remember { mutableStateOf("") }
   var passwordVisible by remember { mutableStateOf(false) }
   var errorMessage by remember { mutableStateOf<String?>(null) }
 
+  fun clearInputsAndClose(afterClear: () -> Unit) {
+    phoneInput = ""
+    usernameInput = ""
+    nicInput = ""
+    passwordInput = ""
+    passwordVisible = false
+    errorMessage = null
+    afterClear()
+  }
+
   AlertDialog(
-    onDismissRequest = onDismiss,
+    onDismissRequest = { clearInputsAndClose(onDismiss) },
     title = {
       Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
@@ -6517,7 +6676,7 @@ fun AdminBarUnlockDialog(
       }
     },
     text = {
-      Column(modifier = Modifier.fillMaxWidth()) {
+      Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
         Text(
           text = "බලයලත් ඇඩ්මින් ගිණුම් සත්‍යාපනය",
           fontSize = 12.sp,
@@ -6526,7 +6685,7 @@ fun AdminBarUnlockDialog(
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-          text = "ඇඩ්මින් බාර් එක සහ පරිපාලන කටයුතු වෙත ප්‍රවේශ වීමට කරුණාකර ඇඩ්මින් දුරකථන අංකය, පරිශීලක නාමය (Username), NIC අංකය සහ මුරපදය (Password) ඇතුළත් කරන්න.",
+          text = "ඇඩ්මින් බාර් එක සහ පරිපාලන කටයුතු වෙත ප්‍රවේශ වීමට කරුණාකර සියලුම ඇඩ්මින් සත්‍යාපන ක්ෂේත්‍ර 4ම නිවැරදිව ඇතුළත් කරන්න.",
           fontSize = 11.5.sp,
           color = NeutralMedium
         )
@@ -6538,8 +6697,8 @@ fun AdminBarUnlockDialog(
             phoneInput = it
             errorMessage = null
           },
-          label = { Text("ඇඩ්මින් දුරකථන අංකය / Email") },
-          placeholder = { Text("0772843861") },
+          label = { Text("පියවර 1: දුරකථන අංකය / Email") },
+          placeholder = { Text("දුරකථන අංකය හෝ Email ඇතුළත් කරන්න") },
           leadingIcon = { Icon(Icons.Default.Phone, contentDescription = "Phone") },
           textStyle = TextStyle(color = Color.Black, fontSize = 14.sp),
           colors = OutlinedTextFieldDefaults.colors(
@@ -6567,7 +6726,7 @@ fun AdminBarUnlockDialog(
             usernameInput = it
             errorMessage = null
           },
-          label = { Text("පරිශීලක නාමය (Username)") },
+          label = { Text("පියවර 2: පරිශීලක නාමය (Username)") },
           placeholder = { Text("පරිශීලක නාමය ඇතුළත් කරන්න") },
           leadingIcon = { Icon(Icons.Default.Person, contentDescription = "Username") },
           textStyle = TextStyle(color = Color.Black, fontSize = 14.sp),
@@ -6596,7 +6755,7 @@ fun AdminBarUnlockDialog(
             nicInput = it
             errorMessage = null
           },
-          label = { Text("ජාතික හැඳුනුම්පත් අංකය (NIC)") },
+          label = { Text("පියවර 2: ජාතික හැඳුනුම්පත් අංකය (NIC)") },
           placeholder = { Text("NIC අංකය ඇතුළත් කරන්න") },
           leadingIcon = { Icon(Icons.Default.AccountBox, contentDescription = "NIC") },
           textStyle = TextStyle(color = Color.Black, fontSize = 14.sp),
@@ -6625,7 +6784,8 @@ fun AdminBarUnlockDialog(
             passwordInput = it
             errorMessage = null
           },
-          label = { Text("මුරපදය (Password)") },
+          label = { Text("පියවර 2: මුරපදය (Password)") },
+          placeholder = { Text("මුරපදය ඇතුළත් කරන්න") },
           leadingIcon = { Icon(Icons.Default.Lock, contentDescription = "Password") },
           trailingIcon = {
             IconButton(onClick = { passwordVisible = !passwordVisible }) {
@@ -6659,7 +6819,7 @@ fun AdminBarUnlockDialog(
           Surface(
             color = Color(0xFFFEE2E2),
             shape = RoundedCornerShape(8.dp),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().testTag("admin_step2_error_banner")
           ) {
             Text(
               text = errorMessage ?: "",
@@ -6676,20 +6836,34 @@ fun AdminBarUnlockDialog(
       Button(
         onClick = {
           val lockKey = "admin_bar_step2"
-          if (AppSecurityManager.isAccountLocked(lockKey)) {
-            val secs = AppSecurityManager.getLockoutRemainingSeconds(lockKey)
+          if (AdminSessionManager.isLockedOut(context, lockKey)) {
+            val secs = AdminSessionManager.getLockoutRemainingSeconds(context, lockKey)
             errorMessage = "🔒 වැරදි උත්සාහයන් වැඩියි! කරුණාකර තත්පර $secs කට පසු නැවත උත්සාහ කරන්න."
             return@Button
           }
-          if (isValidAdminBarUnlockCredentials(phoneInput, usernameInput, nicInput, passwordInput)) {
-            AppSecurityManager.resetFailedLogins(lockKey)
-            onUnlockSuccess()
-          } else {
-            val lockedNow = AppSecurityManager.recordFailedLogin(lockKey)
-            errorMessage = if (lockedNow) {
-              "🔒 වැරදි උත්සාහයන් 5ක්! ආරක්ෂාව සඳහා තත්පර 60කට අවහිර කරන ලදී."
-            } else {
-              "❌ ඇතුළත් කළ දුරකථන අංකය, පරිශීලක නාමය (Username), NIC අංකය හෝ මුරපදය (Password) වැරදියි! නිවැරදි ඇඩ්මින් විස්තර ඇතුළත් කරන්න."
+          val checkResult = AdminSessionManager.verifyAdminBarUnlockCredentials(
+            phoneOrEmail = phoneInput,
+            username = usernameInput,
+            nic = nicInput,
+            pass = passwordInput,
+            customMasterPassword = getAdminMasterPassword(context)
+          )
+          when (checkResult) {
+            is AdminCredentialCheckResult.Verified -> {
+              AdminSessionManager.resetFailedAttempts(context, lockKey)
+              clearInputsAndClose(onUnlockSuccess)
+            }
+            is AdminCredentialCheckResult.Rejected -> {
+              if (checkResult.countsAsFailedAttempt) {
+                val lockedNow = AdminSessionManager.recordFailedAttempt(context, lockKey)
+                errorMessage = if (lockedNow) {
+                  "🔒 වැරදි උත්සාහයන් 5ක්! ආරක්ෂාව සඳහා තත්පර 60කට අවහිර කරන ලදී."
+                } else {
+                  checkResult.sinhalaMessage
+                }
+              } else {
+                errorMessage = checkResult.sinhalaMessage
+              }
             }
           }
         },
@@ -6702,7 +6876,7 @@ fun AdminBarUnlockDialog(
       }
     },
     dismissButton = {
-      androidx.compose.material3.TextButton(onClick = onDismiss) {
+      androidx.compose.material3.TextButton(onClick = { clearInputsAndClose(onDismiss) }) {
         Text("අවලංගු කරන්න")
       }
     },
@@ -9994,8 +10168,11 @@ private fun CopyableDetailBar(label: String, value: String) {
 fun LoginAndApprovalDialog(
   registeredUsers: SnapshotStateList<UserAccount>,
   onLoginSuccess: (UserAccount) -> Unit,
-  onAdminLoginSuccess: () -> Unit,
+  onAdminLoginSuccess: (String) -> Unit,
   onDismiss: () -> Unit,
+  isAdminAuthenticated: Boolean = false,
+  currentAdminIdentifier: String? = null,
+  onLogoutAdmin: () -> Unit = {},
   onUsersUpdated: () -> Unit = {},
   onUploadPdfToFirebase: (title: String, grade: String, category: String, subject: String, uri: Uri?, fileName: String?) -> Unit = { _, _, _, _, _, _ -> },
   onPickPdf: () -> Unit = {},
@@ -10095,11 +10272,13 @@ fun LoginAndApprovalDialog(
   // Device Lock State
   var deviceLockedUserForAlert by remember { mutableStateOf<UserAccount?>(null) }
 
-  // Admin Form State (Strictly restricted to 0772843861, 0717136085, prabathakila450@gmail.com)
+  // Admin Form State (Strictly restricted to verified all-field admin login)
   var adminPhoneOrEmail by remember { mutableStateOf("") }
   var adminUsername by remember { mutableStateOf("") }
   var adminNic by remember { mutableStateOf("") }
   var adminPasscode by remember { mutableStateOf("") }
+  var showAdminPasscode by remember { mutableStateOf(false) }
+  var adminLoginError by remember { mutableStateOf<String?>(null) }
 
   // Admin Firebase PDF Upload State
   var adminPdfTitle by remember { mutableStateOf("") }
@@ -11270,7 +11449,7 @@ fun LoginAndApprovalDialog(
             }
           }
           1 -> {
-            // ADMIN LOGIN GATEWAY ONLY — Approvals are strictly restricted to AdminDashboardMasterDialog
+            // ADMIN LOGIN GATEWAY ONLY — Strict 100% 4-field verification & explicit Logout
             Text(
               text = "👑 ඇඩ්මින් ප්‍රවේශය (Admin Verification)",
               fontWeight = FontWeight.Bold,
@@ -11280,156 +11459,260 @@ fun LoginAndApprovalDialog(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-              text = "පියවර 1: බලයලත් දුරකථන අංකය හෝ Email\nපියවර 2: ඇඩ්මින් Username, NIC අංකය & මුරපදය\n(සියලුම ශිෂ්‍ය අනුමැති කිරීම් Home තිරයේ ඇඩ්මින් ඩෑෂ්බෝඩ් එකෙන් පමණක් සිදු කෙරේ)",
+              text = "පියවර 1: බලයලත් දුරකථන අංකය හෝ Email\nපියවර 2: ඇඩ්මින් Username, NIC අංකය & මුරපදය\n(සියලුම ක්ෂේත්‍ර 4ම 100% නිවැරදිව සත්‍යාපනය වූ විට පමණක් ප්‍රවේශය ලබා දේ)",
               fontSize = 11.sp,
               color = NeutralMedium,
               lineHeight = 15.sp
             )
             Spacer(modifier = Modifier.height(10.dp))
 
-            androidx.compose.material3.OutlinedTextField(
-              value = adminPhoneOrEmail,
-              onValueChange = { adminPhoneOrEmail = it },
-              label = { Text("පියවර 1: දුරකථන අංකය / Email") },
-              placeholder = { Text("දුරකථන අංකය හෝ Email ඇතුළත් කරන්න") },
-              leadingIcon = { Icon(Icons.Default.Phone, contentDescription = "Admin Phone") },
-              textStyle = TextStyle(color = Color.Black, fontSize = 14.sp),
-              colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = Color.Black,
-                unfocusedTextColor = Color.Black,
-                focusedLabelColor = Color(0xFF1E3A8A),
-                unfocusedLabelColor = Color(0xFF4B5563),
-                focusedBorderColor = Color(0xFF1E3A8A),
-                unfocusedBorderColor = Color(0xFFD1D5DB),
-                cursorColor = Color.Black,
-                focusedPlaceholderColor = Color.Gray,
-                unfocusedPlaceholderColor = Color.Gray
-              ),
-              singleLine = true,
-              modifier = Modifier.fillMaxWidth().testTag("admin_login_phone_field")
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
-            androidx.compose.material3.OutlinedTextField(
-              value = adminUsername,
-              onValueChange = { adminUsername = it },
-              label = { Text("පියවර 2: පරිශීලක නාමය (Username)") },
-              placeholder = { Text("පරිශීලක නාමය ඇතුළත් කරන්න") },
-              leadingIcon = { Icon(Icons.Default.Person, contentDescription = "Admin Username") },
-              textStyle = TextStyle(color = Color.Black, fontSize = 14.sp),
-              colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = Color.Black,
-                unfocusedTextColor = Color.Black,
-                focusedLabelColor = Color(0xFF1E3A8A),
-                unfocusedLabelColor = Color(0xFF4B5563),
-                focusedBorderColor = Color(0xFF1E3A8A),
-                unfocusedBorderColor = Color(0xFFD1D5DB),
-                cursorColor = Color.Black,
-                focusedPlaceholderColor = Color.Gray,
-                unfocusedPlaceholderColor = Color.Gray
-              ),
-              singleLine = true,
-              modifier = Modifier.fillMaxWidth().testTag("admin_login_username_field")
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
-            androidx.compose.material3.OutlinedTextField(
-              value = adminNic,
-              onValueChange = { adminNic = it },
-              label = { Text("පියවර 2: ජාතික හැඳුනුම්පත් අංකය (NIC)") },
-              placeholder = { Text("NIC අංකය ඇතුළත් කරන්න") },
-              leadingIcon = { Icon(Icons.Default.AccountBox, contentDescription = "Admin NIC") },
-              textStyle = TextStyle(color = Color.Black, fontSize = 14.sp),
-              colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = Color.Black,
-                unfocusedTextColor = Color.Black,
-                focusedLabelColor = Color(0xFF1E3A8A),
-                unfocusedLabelColor = Color(0xFF4B5563),
-                focusedBorderColor = Color(0xFF1E3A8A),
-                unfocusedBorderColor = Color(0xFFD1D5DB),
-                cursorColor = Color.Black,
-                focusedPlaceholderColor = Color.Gray,
-                unfocusedPlaceholderColor = Color.Gray
-              ),
-              singleLine = true,
-              modifier = Modifier.fillMaxWidth().testTag("admin_login_nic_field")
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
-            androidx.compose.material3.OutlinedTextField(
-              value = adminPasscode,
-              onValueChange = { adminPasscode = it },
-              label = { Text("පියවර 2: මුරපදය (Password)") },
-              placeholder = { Text("මුරපදය ඇතුළත් කරන්න") },
-              leadingIcon = { Icon(Icons.Default.Lock, contentDescription = "Admin Password") },
-              textStyle = TextStyle(color = Color.Black, fontSize = 14.sp),
-              colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = Color.Black,
-                unfocusedTextColor = Color.Black,
-                focusedLabelColor = Color(0xFF1E3A8A),
-                unfocusedLabelColor = Color(0xFF4B5563),
-                focusedBorderColor = Color(0xFF1E3A8A),
-                unfocusedBorderColor = Color(0xFFD1D5DB),
-                cursorColor = Color.Black,
-                focusedPlaceholderColor = Color.Gray,
-                unfocusedPlaceholderColor = Color.Gray
-              ),
-              visualTransformation = PasswordVisualTransformation(),
-              singleLine = true,
-              modifier = Modifier.fillMaxWidth().testTag("admin_login_password_field")
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Button(
-              onClick = {
-                val lockKey = "admin_tab_login"
-                if (AppSecurityManager.isAccountLocked(lockKey)) {
-                  val secs = AppSecurityManager.getLockoutRemainingSeconds(lockKey)
-                  Toast.makeText(
-                    context,
-                    "🔒 වැරදි උත්සාහයන් වැඩියි! කරුණාකර තත්පර $secs කට පසු නැවත උත්සාහ කරන්න.",
-                    Toast.LENGTH_LONG
-                  ).show()
-                  return@Button
+            if (isAdminAuthenticated) {
+              Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xFFECFDF5),
+                border = BorderStroke(1.5.dp, Color(0xFF10B981)),
+                modifier = Modifier.fillMaxWidth().testTag("admin_active_session_card")
+              ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                  Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                      imageVector = Icons.Default.Verified,
+                      contentDescription = "Verified Admin",
+                      tint = Color(0xFF059669),
+                      modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                      text = "✅ ඇඩ්මින් ගිණුම සක්‍රීයයි",
+                      fontWeight = FontWeight.Bold,
+                      fontSize = 13.5.sp,
+                      color = Color(0xFF065F46)
+                    )
+                  }
+                  if (!currentAdminIdentifier.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                      text = "සත්‍යාපිත ගිණුම: $currentAdminIdentifier",
+                      fontSize = 11.5.sp,
+                      color = Color(0xFF047857),
+                      fontWeight = FontWeight.Medium
+                    )
+                  }
+                  Spacer(modifier = Modifier.height(6.dp))
+                  Text(
+                    text = "Home තිරයේ ඇති 'Admin Bar' හරහා Unlock කර පරිපාලන කටයුතු සිදු කළ හැක.",
+                    fontSize = 11.sp,
+                    color = Color(0xFF064E3B)
+                  )
+                  Spacer(modifier = Modifier.height(12.dp))
+                  Button(
+                    onClick = { onLogoutAdmin() },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("admin_dialog_logout_button")
+                  ) {
+                    Icon(Icons.Default.ExitToApp, contentDescription = "ඇඩ්මින් Logout")
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("ඇඩ්මින් ගිණුමෙන් ඉවත්වන්න (Logout)", fontWeight = FontWeight.Bold)
+                  }
                 }
-                val cleanAdminInput = adminPhoneOrEmail.trim()
-                val cleanUser = adminUsername.trim()
-                val cleanNic = adminNic.trim()
-                val cleanPass = adminPasscode.trim()
-                val isAuthorized = isAuthorizedAdminUser(cleanAdminInput)
-                val isStep2Valid = isValidAdminStep2Credentials(cleanUser, cleanNic, cleanPass)
+              }
+            } else {
+              androidx.compose.material3.OutlinedTextField(
+                value = adminPhoneOrEmail,
+                onValueChange = {
+                  adminPhoneOrEmail = it
+                  adminLoginError = null
+                },
+                label = { Text("පියවර 1: දුරකථන අංකය / Email") },
+                placeholder = { Text("දුරකථන අංකය හෝ Email ඇතුළත් කරන්න") },
+                leadingIcon = { Icon(Icons.Default.Phone, contentDescription = "Admin Phone") },
+                textStyle = TextStyle(color = Color.Black, fontSize = 14.sp),
+                colors = OutlinedTextFieldDefaults.colors(
+                  focusedTextColor = Color.Black,
+                  unfocusedTextColor = Color.Black,
+                  focusedLabelColor = Color(0xFF1E3A8A),
+                  unfocusedLabelColor = Color(0xFF4B5563),
+                  focusedBorderColor = Color(0xFF1E3A8A),
+                  unfocusedBorderColor = Color(0xFFD1D5DB),
+                  cursorColor = Color.Black,
+                  focusedPlaceholderColor = Color.Gray,
+                  unfocusedPlaceholderColor = Color.Gray
+                ),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("admin_login_phone_field")
+              )
+              Spacer(modifier = Modifier.height(10.dp))
 
-                if (!isAuthorized) {
-                  AppSecurityManager.recordFailedLogin(lockKey)
-                  Toast.makeText(
-                    context,
-                    "❌ අනවසර ප්‍රවේශයකි! මෙම දුරකථන අංකය හෝ Email එක ඇඩ්මින් ගිණුමක් ලෙස අනුමත කර නොමැත.",
-                    Toast.LENGTH_LONG
-                  ).show()
-                } else if (!isStep2Valid) {
-                  val lockedNow = AppSecurityManager.recordFailedLogin(lockKey)
-                  Toast.makeText(
-                    context,
-                    if (lockedNow) "🔒 වැරදි උත්සාහයන් 5ක්! තත්පර 60කට අවහිර කරන ලදී." else "❌ ඇඩ්මින් පරිශීලක නාමය (Username), NIC අංකය හෝ මුරපදය (Password) වැරදියි!",
-                    Toast.LENGTH_LONG
-                  ).show()
-                } else {
-                  AppSecurityManager.resetFailedLogins(lockKey)
-                  val adminUser = registeredUsers.find { isAuthorizedAdminUser(it.usernameOrPhone) }
-                    ?: UserAccount("1", "අකිල ප්‍රභාත් දිසානායක (Admin)", cleanAdminInput, cleanPass, isApproved = true, paymentStatus = "Approved", requestedGradePackage = "10 සහ 11 ශ්‍රේණි (Grade 10 & 11 O/L)", approvedGrades = listOf("10", "11", "10 ශ්‍රේණිය", "11 ශ්‍රේණිය"))
-                  setAdminSessionActive(context, true)
-                  onAdminLoginSuccess()
-                  onLoginSuccess(adminUser)
-                  Toast.makeText(context, "👑 ඇඩ්මින් ලොගින් සාර්ථකයි! Home තිරයේ Step 2 මඟින් ඇඩ්මින් ඩෑෂ්බෝඩ් එක විවෘත කරන්න.", Toast.LENGTH_LONG).show()
+              androidx.compose.material3.OutlinedTextField(
+                value = adminUsername,
+                onValueChange = {
+                  adminUsername = it
+                  adminLoginError = null
+                },
+                label = { Text("පියවර 2: පරිශීලක නාමය (Username)") },
+                placeholder = { Text("පරිශීලක නාමය ඇතුළත් කරන්න") },
+                leadingIcon = { Icon(Icons.Default.Person, contentDescription = "Admin Username") },
+                textStyle = TextStyle(color = Color.Black, fontSize = 14.sp),
+                colors = OutlinedTextFieldDefaults.colors(
+                  focusedTextColor = Color.Black,
+                  unfocusedTextColor = Color.Black,
+                  focusedLabelColor = Color(0xFF1E3A8A),
+                  unfocusedLabelColor = Color(0xFF4B5563),
+                  focusedBorderColor = Color(0xFF1E3A8A),
+                  unfocusedBorderColor = Color(0xFFD1D5DB),
+                  cursorColor = Color.Black,
+                  focusedPlaceholderColor = Color.Gray,
+                  unfocusedPlaceholderColor = Color.Gray
+                ),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("admin_login_username_field")
+              )
+              Spacer(modifier = Modifier.height(10.dp))
+
+              androidx.compose.material3.OutlinedTextField(
+                value = adminNic,
+                onValueChange = {
+                  adminNic = it
+                  adminLoginError = null
+                },
+                label = { Text("පියවර 2: ජාතික හැඳුනුම්පත් අංකය (NIC)") },
+                placeholder = { Text("NIC අංකය ඇතුළත් කරන්න") },
+                leadingIcon = { Icon(Icons.Default.AccountBox, contentDescription = "Admin NIC") },
+                textStyle = TextStyle(color = Color.Black, fontSize = 14.sp),
+                colors = OutlinedTextFieldDefaults.colors(
+                  focusedTextColor = Color.Black,
+                  unfocusedTextColor = Color.Black,
+                  focusedLabelColor = Color(0xFF1E3A8A),
+                  unfocusedLabelColor = Color(0xFF4B5563),
+                  focusedBorderColor = Color(0xFF1E3A8A),
+                  unfocusedBorderColor = Color(0xFFD1D5DB),
+                  cursorColor = Color.Black,
+                  focusedPlaceholderColor = Color.Gray,
+                  unfocusedPlaceholderColor = Color.Gray
+                ),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("admin_login_nic_field")
+              )
+              Spacer(modifier = Modifier.height(10.dp))
+
+              androidx.compose.material3.OutlinedTextField(
+                value = adminPasscode,
+                onValueChange = {
+                  adminPasscode = it
+                  adminLoginError = null
+                },
+                label = { Text("පියවර 2: මුරපදය (Password)") },
+                placeholder = { Text("මුරපදය ඇතුළත් කරන්න") },
+                leadingIcon = { Icon(Icons.Default.Lock, contentDescription = "Admin Password") },
+                trailingIcon = {
+                  IconButton(onClick = { showAdminPasscode = !showAdminPasscode }) {
+                    Icon(
+                      imageVector = if (showAdminPasscode) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                      contentDescription = if (showAdminPasscode) "Hide password" else "Show password"
+                    )
+                  }
+                },
+                textStyle = TextStyle(color = Color.Black, fontSize = 14.sp),
+                colors = OutlinedTextFieldDefaults.colors(
+                  focusedTextColor = Color.Black,
+                  unfocusedTextColor = Color.Black,
+                  focusedLabelColor = Color(0xFF1E3A8A),
+                  unfocusedLabelColor = Color(0xFF4B5563),
+                  focusedBorderColor = Color(0xFF1E3A8A),
+                  unfocusedBorderColor = Color(0xFFD1D5DB),
+                  cursorColor = Color.Black,
+                  focusedPlaceholderColor = Color.Gray,
+                  unfocusedPlaceholderColor = Color.Gray
+                ),
+                visualTransformation = if (showAdminPasscode) VisualTransformation.None else PasswordVisualTransformation(),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("admin_login_password_field")
+              )
+
+              if (adminLoginError != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                  color = Color(0xFFFEE2E2),
+                  border = BorderStroke(1.dp, Color(0xFFFCA5A5)),
+                  shape = RoundedCornerShape(10.dp),
+                  modifier = Modifier.fillMaxWidth().testTag("admin_login_error_banner")
+                ) {
+                  Text(
+                    text = adminLoginError ?: "",
+                    color = Color(0xFFB91C1C),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    lineHeight = 16.sp,
+                    modifier = Modifier.padding(10.dp)
+                  )
                 }
-              },
-              colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E3A8A)),
-              shape = RoundedCornerShape(12.dp),
-              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("admin_dialog_unlock_button")
-            ) {
-              Icon(Icons.Default.AdminPanelSettings, contentDescription = "Unlock Admin")
-              Spacer(modifier = Modifier.width(8.dp))
-              Text("ඇඩ්මින් ගිණුමට පිවිසෙන්න", fontWeight = FontWeight.Bold)
+              }
+
+              Spacer(modifier = Modifier.height(16.dp))
+
+              Button(
+                onClick = {
+                  val lockKey = "admin_tab_login"
+                  if (AdminSessionManager.isLockedOut(context, lockKey)) {
+                    val secs = AdminSessionManager.getLockoutRemainingSeconds(context, lockKey)
+                    val msg = "🔒 වැරදි උත්සාහයන් වැඩියි! කරුණාකර තත්පර $secs කට පසු නැවත උත්සාහ කරන්න."
+                    adminLoginError = msg
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    return@Button
+                  }
+
+                  val checkResult = AdminSessionManager.verifyAdminLoginCredentials(
+                    phoneOrEmail = adminPhoneOrEmail,
+                    username = adminUsername,
+                    nic = adminNic,
+                    pass = adminPasscode,
+                    customMasterPassword = getAdminMasterPassword(context)
+                  )
+
+                  when (checkResult) {
+                    is AdminCredentialCheckResult.Verified -> {
+                      AdminSessionManager.resetFailedAttempts(context, lockKey)
+                      val saved = AdminSessionManager.saveVerifiedAdminSession(context, checkResult.normalizedIdentifier)
+                      if (saved == null) {
+                        val err = "❌ ඇඩ්මින් සැසිය සුරැකීමට නොහැකි විය. නැවත උත්සාහ කරන්න."
+                        adminLoginError = err
+                        Toast.makeText(context, err, Toast.LENGTH_LONG).show()
+                      } else {
+                        adminPhoneOrEmail = ""
+                        adminUsername = ""
+                        adminNic = ""
+                        adminPasscode = ""
+                        showAdminPasscode = false
+                        adminLoginError = null
+                        onAdminLoginSuccess(saved.identifier)
+                        Toast.makeText(context, "👑 ඇඩ්මින් ලොගින් සාර්ථකයි! Home තිරයේ 'Admin Bar' හරහා අවශ්‍ය විට Unlock කරන්න.", Toast.LENGTH_LONG).show()
+                      }
+                    }
+                    is AdminCredentialCheckResult.Rejected -> {
+                      val msg = if (checkResult.countsAsFailedAttempt) {
+                        val lockedNow = AdminSessionManager.recordFailedAttempt(context, lockKey)
+                        if (lockedNow) {
+                          "🔒 වැරදි උත්සාහයන් 5ක්! ආරක්ෂාව සඳහා තත්පර 60කට අවහිර කරන ලදී."
+                        } else {
+                          checkResult.sinhalaMessage
+                        }
+                      } else {
+                        checkResult.sinhalaMessage
+                      }
+                      adminLoginError = msg
+                      Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    }
+                  }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E3A8A)),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("admin_dialog_unlock_button")
+              ) {
+                Icon(Icons.Default.AdminPanelSettings, contentDescription = "Unlock Admin")
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("ඇඩ්මින් ගිණුමට පිවිසෙන්න", fontWeight = FontWeight.Bold)
+              }
             }
           }
         }

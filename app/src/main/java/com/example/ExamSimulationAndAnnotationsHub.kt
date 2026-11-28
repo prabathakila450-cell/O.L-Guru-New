@@ -229,6 +229,8 @@ val liveExamSubjectsList = listOf(
 @Composable
 fun LiveExamSubjectMiniCard(
   category: LiveExamSubjectInfo,
+  completedInTermCount: Int = 0,
+  completedAllTermsCount: Int = 0,
   onClick: () -> Unit
 ) {
   Card(
@@ -238,14 +240,14 @@ fun LiveExamSubjectMiniCard(
     border = BorderStroke(1.2.dp, category.color.copy(alpha = 0.55f)),
     modifier = Modifier
       .fillMaxWidth()
-      .height(132.dp)
+      .heightIn(min = 148.dp)
       .testTag("live_exam_subject_${category.subjectName}")
   ) {
     Column(
       modifier = Modifier
-        .fillMaxSize()
+        .fillMaxWidth()
         .padding(12.dp),
-      verticalArrangement = Arrangement.SpaceBetween
+      verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -294,6 +296,37 @@ fun LiveExamSubjectMiniCard(
         )
       }
 
+      Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (completedInTermCount > 0) Color(0xFF064E3B) else Color(0xFF0F172A),
+        border = BorderStroke(
+          0.8.dp,
+          if (completedInTermCount > 0) Color(0xFF10B981) else Color(0xFF334155)
+        ),
+        modifier = Modifier.fillMaxWidth()
+      ) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 7.dp, vertical = 4.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Text(
+            text = "කළ පත්‍ර: $completedInTermCount / 30",
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (completedInTermCount > 0) Color(0xFF6EE7B7) else Color(0xFFCBD5E1)
+          )
+          Text(
+            text = "$completedAllTermsCount/90",
+            fontSize = 8.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color(0xFF94A3B8)
+          )
+        }
+      }
+
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -328,11 +361,20 @@ fun LiveMockExamHallScreen(
   onOpenMistakeNotebook: () -> Unit = {}
 ) {
   val context = LocalContext.current
+  val progressMap = remember {
+    mutableStateMapOf<String, CompletionTrackingStore.LiveExamPaperProgress>().apply {
+      putAll(CompletionTrackingStore.getAllLiveExamProgress(context))
+    }
+  }
   val completedExamIds = remember {
     mutableStateMapOf<String, Boolean>().apply {
       CompletionTrackingStore.getCompletedLiveExamIds(context).forEach { put(it, true) }
     }
   }
+  fun isPaperCompleted(examId: String): Boolean {
+    return progressMap.containsKey(examId) || completedExamIds[examId] == true
+  }
+
   val availableGrades = listOf("11", "10")
   var selectedGrade by remember(grade) {
     val clean = if (grade.contains("10")) "10" else "11"
@@ -343,9 +385,14 @@ fun LiveMockExamHallScreen(
   var activeSubject by remember { mutableStateOf<String?>(null) } // null = Show colorful mini-cards grid
   var subjectSearchQuery by remember { mutableStateOf("") }
   var searchQuery by remember { mutableStateOf("") }
-  var selectedRangeFilter by remember { mutableStateOf("ALL") } // "ALL", "1-10", "11-20", "21-30"
+  var selectedRangeFilter by remember { mutableStateOf("ALL") } // "ALL", "1-10", "11-20", "21-30", "COMPLETED", "UNATTEMPTED"
 
   var selectedExam by remember { mutableStateOf<MockExamPaper?>(null) }
+  var examSessionNonce by remember { mutableIntStateOf(0) }
+  var initialReviewAttempt by remember { mutableStateOf<CompletionTrackingStore.LiveExamAttemptRecord?>(null) }
+  var showHistoryDialog by remember { mutableStateOf(false) }
+  var historyFilterPaperNumber by remember { mutableStateOf<Int?>(null) }
+  var showResetTermConfirmDialog by remember { mutableStateOf(false) }
 
   // Intercept back key when inside a subject to go back to subject cards
   BackHandler(enabled = (selectedExam == null && activeSubject != null)) {
@@ -362,21 +409,55 @@ fun LiveMockExamHallScreen(
     }
   }
 
-  val filteredExams = remember(mockExams, searchQuery, selectedRangeFilter) {
+  val termCompletedCount = mockExams.count { isPaperCompleted(it.id) }
+  val termUnattemptedCount = (mockExams.size - termCompletedCount).coerceAtLeast(0)
+  val gradeTotalCompletedCount = if (activeSubject != null) {
+    CompletionTrackingStore.getCompletedCountForSubjectAllTerms(
+      progressMap = progressMap,
+      completedIds = completedExamIds.keys,
+      grade = selectedGrade,
+      subject = activeSubject!!
+    )
+  } else 0
+  val nextUnattemptedExam = mockExams.firstOrNull { !isPaperCompleted(it.id) }
+
+  val filteredExams = remember(mockExams, searchQuery, selectedRangeFilter, progressMap.size, completedExamIds.size) {
+    val rawTrim = searchQuery.trim()
+    val tokens = rawTrim.split(Regex("\\s+")).filter { it.isNotBlank() }
+    var searchWantsCompleted: Boolean? = null
+    val remainingTokens = mutableListOf<String>()
+    tokens.forEach { tok ->
+      val low = tok.lowercase()
+      when {
+        low == "කළ" || low == "completed" || low == "done" -> searchWantsCompleted = true
+        low == "නොකළ" || low == "unattempted" || low == "pending" -> searchWantsCompleted = false
+        low != "ඒවා" -> remainingTokens.add(tok)
+      }
+    }
+    val effectiveQuery = remainingTokens.joinToString(" ").trim()
+
     mockExams.filter { exam ->
-      val matchesSearch = if (searchQuery.isBlank()) true else {
-        exam.paperNumber.toString() == searchQuery.trim() ||
-        String.format("%02d", exam.paperNumber).contains(searchQuery.trim()) ||
-        exam.titleSinhala.contains(searchQuery.trim(), ignoreCase = true) ||
-        MockExamDataBank.PAPER_FOCUS_TITLES.getOrElse(exam.paperNumber - 1) { "" }.contains(searchQuery.trim(), ignoreCase = true)
+      val completed = isPaperCompleted(exam.id)
+      val matchesStatusSearch = when (searchWantsCompleted) {
+        true -> completed
+        false -> !completed
+        null -> true
+      }
+      val matchesTextSearch = if (effectiveQuery.isBlank()) true else {
+        exam.paperNumber.toString() == effectiveQuery ||
+        String.format("%02d", exam.paperNumber).contains(effectiveQuery) ||
+        exam.titleSinhala.contains(effectiveQuery, ignoreCase = true) ||
+        MockExamDataBank.PAPER_FOCUS_TITLES.getOrElse(exam.paperNumber - 1) { "" }.contains(effectiveQuery, ignoreCase = true)
       }
       val matchesRange = when (selectedRangeFilter) {
         "1-10" -> exam.paperNumber in 1..10
         "11-20" -> exam.paperNumber in 11..20
         "21-30" -> exam.paperNumber in 21..30
+        "COMPLETED" -> completed
+        "UNATTEMPTED" -> !completed
         else -> true
       }
-      matchesSearch && matchesRange
+      matchesStatusSearch && matchesTextSearch && matchesRange
     }
   }
 
@@ -671,9 +752,24 @@ fun LiveMockExamHallScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
               ) {
                 pair.forEach { subjInfo ->
+                  val termDone = CompletionTrackingStore.getCompletedCountForSubjectTerm(
+                    progressMap = progressMap,
+                    completedIds = completedExamIds.keys,
+                    grade = selectedGrade,
+                    subject = subjInfo.subjectName,
+                    term = selectedTerm
+                  )
+                  val allTermsDone = CompletionTrackingStore.getCompletedCountForSubjectAllTerms(
+                    progressMap = progressMap,
+                    completedIds = completedExamIds.keys,
+                    grade = selectedGrade,
+                    subject = subjInfo.subjectName
+                  )
                   Box(modifier = Modifier.weight(1f)) {
                     LiveExamSubjectMiniCard(
                       category = subjInfo,
+                      completedInTermCount = termDone,
+                      completedAllTermsCount = allTermsDone,
                       onClick = {
                         activeSubject = subjInfo.subjectName
                         searchQuery = ""
@@ -863,6 +959,123 @@ fun LiveMockExamHallScreen(
             }
           }
 
+          // 3b. Term Completion Progress, Quick Next Unattempted & Attempt History Card
+          item {
+            val termAttemptEntries = mockExams.sumOf { ex ->
+              val prog = progressMap[ex.id]
+              when {
+                prog != null -> prog.attempts.size.coerceAtLeast(1)
+                isPaperCompleted(ex.id) -> 1
+                else -> 0
+              }
+            }
+            Card(
+              shape = RoundedCornerShape(12.dp),
+              colors = CardDefaults.cardColors(containerColor = Color(0xFF111C44)),
+              border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.55f)),
+              modifier = Modifier.fillMaxWidth()
+            ) {
+              Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
+                  Text(
+                    text = "$selectedTerm වන වාරය ප්‍රගතිය: $termCompletedCount / 30 අවසන්",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF6EE7B7)
+                  )
+                  Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = Color(0xFF1E293B),
+                    border = BorderStroke(0.8.dp, Color(0xFF334155))
+                  ) {
+                    Text(
+                      text = "$selectedGrade ශ්‍රේණිය: $gradeTotalCompletedCount / 90",
+                      fontSize = 9.5.sp,
+                      fontWeight = FontWeight.Bold,
+                      color = Color(0xFF93C5FD),
+                      modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                  }
+                }
+
+                LinearProgressIndicator(
+                  progress = { (termCompletedCount / 30f).coerceIn(0f, 1f) },
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp)),
+                  color = Color(0xFF10B981),
+                  trackColor = Color(0xFF1E293B)
+                )
+
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
+                  if (nextUnattemptedExam != null) {
+                    Button(
+                      onClick = {
+                        initialReviewAttempt = null
+                        examSessionNonce++
+                        selectedExam = nextUnattemptedExam
+                      },
+                      colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
+                      shape = RoundedCornerShape(8.dp),
+                      contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                      modifier = Modifier
+                        .weight(1.3f)
+                        .defaultMinSize(minHeight = 34.dp)
+                        .testTag("next_unattempted_paper_btn")
+                    ) {
+                      Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color.White)
+                      Spacer(modifier = Modifier.width(3.dp))
+                      Text(
+                        text = "මීළඟ නොකළ පත්‍රය (${String.format("%02d", nextUnattemptedExam.paperNumber)}/30)",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                      )
+                    }
+                  }
+                  OutlinedButton(
+                    onClick = {
+                      historyFilterPaperNumber = null
+                      showHistoryDialog = true
+                    },
+                    border = BorderStroke(1.dp, Color(0xFF38BDF8)),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier
+                      .weight(1f)
+                      .defaultMinSize(minHeight = 34.dp)
+                      .testTag("open_term_history_btn")
+                  ) {
+                    Icon(Icons.Default.History, contentDescription = "History", modifier = Modifier.size(14.dp), tint = Color(0xFF38BDF8))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                      text = "ඉතිහාසය ($termAttemptEntries)",
+                      fontSize = 10.sp,
+                      fontWeight = FontWeight.Bold,
+                      color = Color(0xFF38BDF8),
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis
+                    )
+                  }
+                }
+              }
+            }
+          }
+
           // 4. Papers Header & Filters
           item {
             Column {
@@ -898,7 +1111,7 @@ fun LiveMockExamHallScreen(
               OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("ප්‍රශ්න පත්‍ර අංකය (1 - 30) සොයන්න...", fontSize = 11.sp) },
+                placeholder = { Text("පත්‍ර අංකය (1-30), කළ / නොකළ සොයන්න...", fontSize = 11.sp) },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search", modifier = Modifier.size(16.dp), tint = NeutralMedium) },
                 trailingIcon = {
                   if (searchQuery.isNotEmpty()) {
@@ -920,13 +1133,15 @@ fun LiveMockExamHallScreen(
 
               Spacer(modifier = Modifier.height(8.dp))
 
-              // Range Filter Chips (All, 1-10, 11-20, 21-30)
+              // Range & Completion Filter Chips (All, 1-10, 11-20, 21-30, Completed, Unattempted)
               LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val filterOptions = listOf(
                   "ALL" to "සියල්ල (30)",
                   "1-10" to "පත්‍ර 01 - 10",
                   "11-20" to "පත්‍ර 11 - 20",
-                  "21-30" to "පත්‍ර 21 - 30"
+                  "21-30" to "පත්‍ර 21 - 30",
+                  "COMPLETED" to "කළ ඒවා ($termCompletedCount)",
+                  "UNATTEMPTED" to "නොකළ ඒවා ($termUnattemptedCount)"
                 )
                 items(filterOptions) { (key, label) ->
                   val isSelected = selectedRangeFilter == key
@@ -934,7 +1149,8 @@ fun LiveMockExamHallScreen(
                     onClick = { selectedRangeFilter = key },
                     shape = RoundedCornerShape(8.dp),
                     color = if (isSelected) Color(0xFF0F172A) else Color.White,
-                    border = BorderStroke(1.dp, if (isSelected) Color(0xFF0F172A) else Color(0xFFCBD5E1))
+                    border = BorderStroke(1.dp, if (isSelected) Color(0xFF0F172A) else Color(0xFFCBD5E1)),
+                    modifier = Modifier.testTag("filter_chip_$key")
                   ) {
                     Text(
                       text = label,
@@ -975,26 +1191,369 @@ fun LiveMockExamHallScreen(
             items(filteredExams) { exam ->
               LiveMockExamPaperCard(
                 exam = exam,
-                isCompleted = completedExamIds[exam.id] == true,
+                isCompleted = isPaperCompleted(exam.id),
+                progress = progressMap[exam.id],
                 onOpenPdf = { exam.pdfUri?.let { onOpenPdfModal(it, exam.titleSinhala) } },
-                onStartExam = { selectedExam = exam }
+                onOpenHistory = {
+                  historyFilterPaperNumber = exam.paperNumber
+                  showHistoryDialog = true
+                },
+                onStartExam = {
+                  initialReviewAttempt = null
+                  examSessionNonce++
+                  selectedExam = exam
+                }
               )
             }
           }
         }
       }
     }
+
+    if (showHistoryDialog && activeSubject != null) {
+      LiveMockExamHistoryDialog(
+        grade = selectedGrade,
+        subject = activeSubject!!,
+        term = selectedTerm,
+        mockExams = mockExams,
+        progressMap = progressMap,
+        completedIds = completedExamIds.keys,
+        filterPaperNumber = historyFilterPaperNumber,
+        onClearPaperFilter = { historyFilterPaperNumber = null },
+        onDismiss = { showHistoryDialog = false },
+        onReviewAttempt = { examPaper, attempt ->
+          showHistoryDialog = false
+          initialReviewAttempt = attempt
+          examSessionNonce++
+          selectedExam = examPaper
+        },
+        onRetakePaper = { examPaper ->
+          showHistoryDialog = false
+          initialReviewAttempt = null
+          examSessionNonce++
+          selectedExam = examPaper
+        },
+        onRequestResetTermProgress = {
+          showResetTermConfirmDialog = true
+        }
+      )
+    }
+
+    if (showResetTermConfirmDialog && activeSubject != null) {
+      AlertDialog(
+        onDismissRequest = { showResetTermConfirmDialog = false },
+        title = { Text("වාර ප්‍රගතිය යළි සකසන්නද?", fontWeight = FontWeight.Bold) },
+        text = {
+          Text(
+            "$selectedGrade ශ්‍රේණියේ $activeSubject - $selectedTerm වන වාරය සඳහා සුරැකි කළ ප්‍රශ්න පත්‍ර සහ උත්සාහ ඉතිහාස වාර්තා පමණක් මකා දමන්නද? ප්‍රශ්න පත්‍ර 30 කිසිවක් මැකී නොයයි."
+          )
+        },
+        confirmButton = {
+          Button(
+            onClick = {
+              CompletionTrackingStore.clearLiveExamTermProgress(
+                context = context,
+                grade = selectedGrade,
+                subject = activeSubject!!,
+                term = selectedTerm
+              )
+              mockExams.forEach { ex ->
+                progressMap.remove(ex.id)
+                completedExamIds.remove(ex.id)
+              }
+              showResetTermConfirmDialog = false
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
+          ) {
+            Text("ඔව්, Reset කරන්න", color = Color.White, fontWeight = FontWeight.Bold)
+          }
+        },
+        dismissButton = {
+          TextButton(onClick = { showResetTermConfirmDialog = false }) {
+            Text("අවලංගු කරන්න")
+          }
+        },
+        properties = DialogProperties(securePolicy = AppSecurityManager.getSecureFlagPolicy())
+      )
+    }
   } else {
     // ACTIVE EXAM SESSION / GRADING VIEW
-    ActiveMockExamSession(
-      exam = selectedExam!!,
-      onExit = { selectedExam = null },
-      onOpenMistakeNotebook = onOpenMistakeNotebook,
-      onExamCompleted = { finishedExamId ->
-        CompletionTrackingStore.markLiveExamCompleted(context, finishedExamId)
-        completedExamIds[finishedExamId] = true
+    key(selectedExam!!.id, examSessionNonce) {
+      ActiveMockExamSession(
+        exam = selectedExam!!,
+        initialReviewAttempt = initialReviewAttempt,
+        onExit = {
+          selectedExam = null
+          initialReviewAttempt = null
+        },
+        onRetakeExam = {
+          initialReviewAttempt = null
+          examSessionNonce++
+        },
+        onOpenMistakeNotebook = onOpenMistakeNotebook,
+        onExamCompleted = { finishedExamId ->
+          completedExamIds[finishedExamId] = true
+        },
+        onExamAttemptRecorded = { updatedProgress ->
+          progressMap[updatedProgress.examId] = updatedProgress
+          completedExamIds[updatedProgress.examId] = true
+        }
+      )
+    }
+  }
+}
+
+@Composable
+private fun LiveMockExamHistoryDialog(
+  grade: String,
+  subject: String,
+  term: Int,
+  mockExams: List<MockExamPaper>,
+  progressMap: Map<String, CompletionTrackingStore.LiveExamPaperProgress>,
+  completedIds: Set<String>,
+  filterPaperNumber: Int?,
+  onClearPaperFilter: () -> Unit,
+  onDismiss: () -> Unit,
+  onReviewAttempt: (MockExamPaper, CompletionTrackingStore.LiveExamAttemptRecord) -> Unit,
+  onRetakePaper: (MockExamPaper) -> Unit,
+  onRequestResetTermProgress: () -> Unit
+) {
+  val dateFormat = remember { SimpleDateFormat("yyyy-MM-dd • HH:mm", Locale.getDefault()) }
+
+  data class HistoryDisplayRow(
+    val exam: MockExamPaper,
+    val attemptCount: Int,
+    val attempt: CompletionTrackingStore.LiveExamAttemptRecord
+  )
+
+  val historyRows = remember(mockExams, progressMap.size, completedIds.size, filterPaperNumber) {
+    val rows = mutableListOf<HistoryDisplayRow>()
+    mockExams.forEach { ex ->
+      if (filterPaperNumber != null && ex.paperNumber != filterPaperNumber) return@forEach
+      val prog = progressMap[ex.id]
+      if (prog != null && prog.attempts.isNotEmpty()) {
+        prog.attempts.forEach { att ->
+          rows.add(HistoryDisplayRow(ex, prog.attemptCount, att))
+        }
+      } else if (completedIds.contains(ex.id)) {
+        rows.add(
+          HistoryDisplayRow(
+            exam = ex,
+            attemptCount = 1,
+            attempt = CompletionTrackingStore.LiveExamAttemptRecord(
+              attemptNumber = 1,
+              score = 0,
+              totalQuestions = ex.totalQuestions,
+              percentage = 0,
+              wrongCount = 0,
+              completedAt = 0L
+            )
+          )
+        )
       }
+    }
+    rows.sortedByDescending { it.attempt.completedAt }
+  }
+
+  val totalCompletedUnique = mockExams.count { progressMap.containsKey(it.id) || completedIds.contains(it.id) }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(
+      usePlatformDefaultWidth = false,
+      securePolicy = AppSecurityManager.getSecureFlagPolicy()
     )
+  ) {
+    Card(
+      shape = RoundedCornerShape(18.dp),
+      colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
+      border = BorderStroke(1.dp, Color(0xFF334155)),
+      modifier = Modifier
+        .fillMaxWidth(0.94f)
+        .heightIn(max = 580.dp)
+    ) {
+      Column(modifier = Modifier.padding(14.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "📜 කළ ප්‍රශ්න පත්‍ර ඉතිහාසය",
+              fontSize = 15.sp,
+              fontWeight = FontWeight.Bold,
+              color = Color.White
+            )
+            Text(
+              text = "$grade ශ්‍රේණිය • $subject • $term වන වාරය ($totalCompletedUnique / 30)",
+              fontSize = 11.sp,
+              color = Color(0xFF94A3B8)
+            )
+          }
+          IconButton(onClick = onDismiss) {
+            Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+          }
+        }
+
+        if (filterPaperNumber != null) {
+          Spacer(modifier = Modifier.height(6.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Text(
+              text = "පත්‍රය ${String.format("%02d", filterPaperNumber)} සඳහා උත්සාහයන් පමණි",
+              fontSize = 11.sp,
+              fontWeight = FontWeight.SemiBold,
+              color = Color(0xFFFDE047)
+            )
+            TextButton(onClick = onClearPaperFilter, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)) {
+              Text("සියලු පත්‍ර පෙන්වන්න", fontSize = 10.5.sp, color = Color(0xFF38BDF8))
+            }
+          }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        if (historyRows.isEmpty()) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = Color(0xFF1E293B),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)
+          ) {
+            Column(
+              modifier = Modifier.padding(20.dp),
+              horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+              Text("📭", fontSize = 28.sp)
+              Spacer(modifier = Modifier.height(6.dp))
+              Text(
+                text = "මෙම වාරය සඳහා තවම කිසිදු ආදර්ශ පත්‍රයක් සම්පූර්ණ කර නැත.",
+                fontSize = 12.sp,
+                color = Color(0xFFCBD5E1),
+                textAlign = TextAlign.Center
+              )
+            }
+          }
+        } else {
+          LazyColumn(
+            modifier = Modifier
+              .weight(1f, fill = false)
+              .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            items(historyRows) { row ->
+              val att = row.attempt
+              val formattedTime = if (att.completedAt > 0L) dateFormat.format(Date(att.completedAt)) else "පෙර සම්පූර්ණ කළ"
+              Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0xFF1E293B),
+                border = BorderStroke(1.dp, Color(0xFF334155)),
+                modifier = Modifier.fillMaxWidth()
+              ) {
+                Column(modifier = Modifier.padding(10.dp)) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                  ) {
+                    Text(
+                      text = "පත්‍රය ${String.format("%02d", row.exam.paperNumber)} / 30 • ${row.exam.term} වන වාරය",
+                      fontSize = 12.sp,
+                      fontWeight = FontWeight.Bold,
+                      color = Color(0xFFFDE047)
+                    )
+                    Surface(
+                      shape = RoundedCornerShape(6.dp),
+                      color = Color(0xFF065F46)
+                    ) {
+                      Text(
+                        text = "${att.attemptNumber} වන උත්සාහය (මුළු ${row.attemptCount})",
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF6EE7B7),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                      )
+                    }
+                  }
+
+                  Spacer(modifier = Modifier.height(4.dp))
+
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                  ) {
+                    Text(
+                      text = if (att.completedAt > 0L) {
+                        "ලකුණු: ${att.score}/${att.totalQuestions} (${att.percentage}%) • වැරදි: ${att.wrongCount}"
+                      } else {
+                        "කර ඇත ✓ (පෙර වාර්තාව)"
+                      },
+                      fontSize = 11.5.sp,
+                      fontWeight = FontWeight.Bold,
+                      color = Color.White
+                    )
+                    Text(
+                      text = formattedTime,
+                      fontSize = 9.5.sp,
+                      color = Color(0xFF94A3B8)
+                    )
+                  }
+
+                  Spacer(modifier = Modifier.height(8.dp))
+
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                  ) {
+                    OutlinedButton(
+                      onClick = { onReviewAttempt(row.exam, att) },
+                      border = BorderStroke(1.dp, Color(0xFF38BDF8)),
+                      shape = RoundedCornerShape(8.dp),
+                      contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                      modifier = Modifier.weight(1f).defaultMinSize(minHeight = 32.dp)
+                    ) {
+                      Text("📊 ප්‍රතිඵල බලන්න", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8))
+                    }
+                    Button(
+                      onClick = { onRetakePaper(row.exam) },
+                      colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
+                      shape = RoundedCornerShape(8.dp),
+                      contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                      modifier = Modifier.weight(1f).defaultMinSize(minHeight = 32.dp)
+                    ) {
+                      Text("🔄 නැවත කරන්න", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        if (totalCompletedUnique > 0) {
+          Spacer(modifier = Modifier.height(10.dp))
+          OutlinedButton(
+            onClick = onRequestResetTermProgress,
+            border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.7f)),
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 36.dp)
+          ) {
+            Icon(Icons.Default.DeleteSweep, contentDescription = null, tint = Color(0xFFF87171), modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = "Reset Term Progress ($term වන වාර ප්‍රගතිය යළි සකසන්න)",
+              fontSize = 11.sp,
+              fontWeight = FontWeight.Bold,
+              color = Color(0xFFF87171)
+            )
+          }
+        }
+      }
+    }
   }
 }
 
@@ -1002,16 +1561,22 @@ fun LiveMockExamHallScreen(
 fun LiveMockExamPaperCard(
   exam: MockExamPaper,
   isCompleted: Boolean = false,
+  progress: CompletionTrackingStore.LiveExamPaperProgress? = null,
   onOpenPdf: () -> Unit,
+  onOpenHistory: () -> Unit = {},
   onStartExam: () -> Unit
 ) {
   var isPreviewOpen by remember { mutableStateOf(false) }
   val focusTitle = MockExamDataBank.PAPER_FOCUS_TITLES.getOrElse(exam.paperNumber - 1) { "විෂය නිර්දේශ ආදර්ශ පත්‍රය" }
+  val lastDateFormatted = remember(progress?.lastCompletedAt) {
+    val ts = progress?.lastCompletedAt ?: 0L
+    if (ts > 0L) SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(ts)) else ""
+  }
 
   Card(
     shape = RoundedCornerShape(12.dp),
     colors = CardDefaults.cardColors(containerColor = Color.White),
-    border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+    border = BorderStroke(if (isCompleted) 1.5.dp else 1.dp, if (isCompleted) Color(0xFF22C55E) else Color(0xFFE2E8F0)),
     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     modifier = Modifier.fillMaxWidth()
   ) {
@@ -1102,15 +1667,55 @@ fun LiveMockExamPaperCard(
           Surface(
             shape = RoundedCornerShape(6.dp),
             color = Color(0xFFDCFCE7),
-            border = BorderStroke(1.dp, Color(0xFF86EFAC))
+            border = BorderStroke(1.dp, Color(0xFF22C55E))
           ) {
             Text(
-              text = "✅ අවසන් කළා",
+              text = if (progress != null) "කර ඇත ✓ (${progress.attemptCount})" else "කර ඇත ✓",
               fontSize = 9.5.sp,
               fontWeight = FontWeight.Bold,
               color = Color(0xFF15803D),
               modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
             )
+          }
+        }
+      }
+
+      if (isCompleted && progress != null) {
+        Spacer(modifier = Modifier.height(4.dp))
+        Surface(
+          onClick = onOpenHistory,
+          shape = RoundedCornerShape(8.dp),
+          color = Color(0xFFF0FDF4),
+          border = BorderStroke(0.8.dp, Color(0xFF86EFAC)),
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              Text(
+                text = "කර ඇත ✓ (${progress.attemptCount} වරක්) • අවසන්: ${progress.latestPercentage}% | ඉහළම: ${progress.bestPercentage}%",
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF166534),
+                modifier = Modifier.weight(1f)
+              )
+              Text(
+                text = "ඉතිහාසය ›",
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF0369A1)
+              )
+            }
+            if (lastDateFormatted.isNotBlank()) {
+              Text(
+                text = "ලකුණු: ${progress.latestScore}/${progress.latestTotalQuestions} • අවසන් කළේ: $lastDateFormatted",
+                fontSize = 8.5.sp,
+                color = Color(0xFF475569)
+              )
+            }
           }
         }
       }
@@ -1214,7 +1819,9 @@ fun LiveMockExamPaperCard(
 
         Button(
           onClick = onStartExam,
-          colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+          colors = ButtonDefaults.buttonColors(
+            containerColor = if (isCompleted) Color(0xFF059669) else Color(0xFF2563EB)
+          ),
           shape = RoundedCornerShape(8.dp),
           contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
           modifier = Modifier
@@ -1222,9 +1829,17 @@ fun LiveMockExamPaperCard(
             .defaultMinSize(minHeight = 32.dp)
             .testTag("start_mock_exam_${exam.id}")
         ) {
-          Icon(Icons.Default.PlayArrow, contentDescription = "Start", modifier = Modifier.size(15.dp))
+          Icon(
+            imageVector = if (isCompleted) Icons.Default.Refresh else Icons.Default.PlayArrow,
+            contentDescription = if (isCompleted) "Retake" else "Start",
+            modifier = Modifier.size(15.dp)
+          )
           Spacer(modifier = Modifier.width(4.dp))
-          Text("විභාගය අරඹන්න (60Q)", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+          Text(
+            text = if (isCompleted) "නැවත කරන්න (60Q)" else "විභාගය අරඹන්න (60Q)",
+            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp
+          )
         }
       }
     }
@@ -1235,28 +1850,48 @@ fun LiveMockExamPaperCard(
 @Composable
 fun ActiveMockExamSession(
   exam: MockExamPaper,
+  initialReviewAttempt: CompletionTrackingStore.LiveExamAttemptRecord? = null,
   onExit: () -> Unit,
+  onRetakeExam: (() -> Unit)? = null,
   onOpenMistakeNotebook: () -> Unit = {},
-  onExamCompleted: (String) -> Unit = {}
+  onExamCompleted: (String) -> Unit = {},
+  onExamAttemptRecorded: (CompletionTrackingStore.LiveExamPaperProgress) -> Unit = {}
 ) {
   val context = LocalContext.current
   val screenDims = rememberScreenDimensions()
   val isCompact = screenDims.isSmallWidth || screenDims.isShortHeight
   var remainingSeconds by remember { mutableStateOf(exam.durationMinutes * 60) }
-  var isTimerRunning by remember { mutableStateOf(true) }
+  var isTimerRunning by remember { mutableStateOf(initialReviewAttempt == null) }
   var currentQuestionIndex by remember { mutableStateOf(0) }
-  val answersMap = remember { mutableStateMapOf<Int, Int>() } // Question ID -> Selected Bubble (1..4)
+  val answersMap = remember {
+    mutableStateMapOf<Int, Int>().apply {
+      initialReviewAttempt?.userAnswers?.forEach { (qId, opt) -> put(qId, opt) }
+    }
+  } // Question ID -> Selected Bubble (1..4)
   val flaggedQuestions = remember { mutableStateListOf<Int>() }
-  var isExamSubmitted by remember { mutableStateOf(false) }
+  var isExamSubmitted by remember { mutableStateOf(initialReviewAttempt != null) }
   var showConfirmSubmitDialog by remember { mutableStateOf(false) }
   var activeTab by remember { mutableStateOf(0) } // 0: ප්‍රශ්න විචාරය (Question View), 1: OMR Sheet Matrix
   var isFullScreenMode by remember { mutableStateOf(false) }
-  var mistakesSavedToNotebook by remember { mutableStateOf(false) }
+  var attemptRecorded by remember { mutableStateOf(initialReviewAttempt != null) }
+  var mistakesSavedToNotebook by remember { mutableStateOf(initialReviewAttempt != null) }
 
-  // Mark exam completed & auto-save wrong questions to Mistake Notebook upon exam submission
+  // Record persistent attempt history & auto-save wrong questions to Mistake Notebook upon exam submission
   LaunchedEffect(isExamSubmitted) {
-    if (isExamSubmitted) {
-      CompletionTrackingStore.markLiveExamCompleted(context, exam.id)
+    if (isExamSubmitted && !attemptRecorded) {
+      val correctCount = exam.questions.count { answersMap[it.id] == it.correctOption }
+      val totalCount = exam.questions.size
+      val wrongCount = (totalCount - correctCount).coerceAtLeast(0)
+      val updatedProgress = CompletionTrackingStore.recordLiveExamAttempt(
+        context = context,
+        exam = exam,
+        score = correctCount,
+        totalQuestions = totalCount,
+        wrongCount = wrongCount,
+        userAnswers = answersMap.toMap()
+      )
+      attemptRecorded = true
+      onExamAttemptRecorded(updatedProgress)
       onExamCompleted(exam.id)
     }
     if (isExamSubmitted && !mistakesSavedToNotebook) {
@@ -1300,9 +1935,9 @@ fun ActiveMockExamSession(
     // ----------------------------------------------------
     // EXAM RESULTS & REVIEW SCREEN
     // ----------------------------------------------------
-    val correctCount = exam.questions.count { answersMap[it.id] == it.correctOption }
-    val totalCount = exam.questions.size
-    val scorePercentage = ((correctCount.toFloat() / totalCount) * 100).toInt()
+    val correctCount = initialReviewAttempt?.score ?: exam.questions.count { answersMap[it.id] == it.correctOption }
+    val totalCount = initialReviewAttempt?.totalQuestions ?: exam.questions.size
+    val scorePercentage = initialReviewAttempt?.percentage ?: ((correctCount.toFloat() / totalCount.coerceAtLeast(1)) * 100).toInt()
     val gradeStatus = when {
       scorePercentage >= 75 -> "A (විශිෂ්ට සාමාර්ථ්‍යයක්!)"
       scorePercentage >= 65 -> "B (ඉතා හොඳ සාමාර්ථ්‍යයක්)"
@@ -1554,13 +2189,30 @@ fun ActiveMockExamSession(
         }
 
         item {
-          Button(
-            onClick = onExit,
-            colors = ButtonDefaults.buttonColors(containerColor = BluePrimary),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth().height(48.dp)
-          ) {
-            Text("පෙරහුරු විභාග මෙනුවට ආපසු යන්න", fontWeight = FontWeight.Bold)
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (onRetakeExam != null) {
+              Button(
+                onClick = onRetakeExam,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(48.dp)
+                  .testTag("retake_exam_results_btn")
+              ) {
+                Icon(Icons.Default.Refresh, contentDescription = "Retake", modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("නැවත කරන්න (Retake Exam)", fontWeight = FontWeight.Bold)
+              }
+            }
+            Button(
+              onClick = onExit,
+              colors = ButtonDefaults.buttonColors(containerColor = BluePrimary),
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.fillMaxWidth().height(48.dp)
+            ) {
+              Text("පෙරහුරු විභාග මෙනුවට ආපසු යන්න", fontWeight = FontWeight.Bold)
+            }
           }
         }
       }

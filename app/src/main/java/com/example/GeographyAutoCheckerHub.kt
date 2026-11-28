@@ -495,7 +495,7 @@ fun GeographyAutoCheckerScreen(
                                             }
                                             Spacer(modifier = Modifier.height(4.dp))
                                             Text(
-                                                text = "10 සහ 11 ශ්‍රේණි කෙටි පිළිතුරු, රචනා ප්‍රශ්න, Daily 10 සහ මතක තබා ගැනීමේ Flashcards.",
+                                                text = "10 සහ 11 ශ්‍රේණි කෙටි පිළිතුරු, රචනා ප්‍රශ්න සහ මතක තබා ගැනීමේ Flashcards.",
                                                 color = Color(0xFF94A3B8),
                                                 fontSize = 11.sp
                                             )

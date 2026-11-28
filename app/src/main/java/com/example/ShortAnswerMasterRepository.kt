@@ -74,6 +74,96 @@ object ShortAnswerMasterRepository {
     // Returns exactly 20 distinct syllabus-based sets for the specified subject and grade
     fun getSetsForSubject(grade: String, subjectName: String): List<QuestionSetInfo> {
         val cleanSubj = cleanSubject(subjectName)
+        if (grade == "11" && cleanSubj == "විද්‍යාව") {
+            return ScienceG11ShortAnswerBank.getSets()
+        }
+        if (grade == "10" && cleanSubj == "විද්‍යාව") {
+            return ScienceG10ShortAnswerBank.getSets()
+        }
+        if (grade == "11" && cleanSubj == "ගණිතය") {
+            return MathsG11ShortAnswerBank.getSets()
+        }
+        if (grade == "10" && cleanSubj == "ගණිතය") {
+            return MathsG10ShortAnswerBank.getSets()
+        }
+        if (grade == "11" && cleanSubj == "ඉතිහාසය") {
+            return HistoryG11ShortAnswerBank.getSets()
+        }
+        if (grade == "10" && cleanSubj == "ඉතිහාසය") {
+            return HistoryG10ShortAnswerBank.getSets()
+        }
+        if (grade == "11" && cleanSubj == "සිංහල") {
+            return SinhalaG11ShortAnswerBank.getSets()
+        }
+        if (grade == "10" && cleanSubj == "සිංහල") {
+            return SinhalaG10ShortAnswerBank.getSets()
+        }
+        if (grade == "11" && cleanSubj == "English") {
+            return EnglishG11ShortAnswerBank.getSets()
+        }
+        if (grade == "10" && cleanSubj == "English") {
+            return EnglishG10ShortAnswerBank.getSets()
+        }
+        if (grade == "11" && cleanSubj == "බුද්ධ ධර්මය") {
+            return BuddhismG11ShortAnswerBank.getSets()
+        }
+        if (grade == "10" && cleanSubj == "බුද්ධ ධර්මය") {
+            return BuddhismG10ShortAnswerBank.getSets()
+        }
+        if (grade == "11" && cleanSubj == "භූගෝල විද්‍යාව") {
+            return GeographyG11ShortAnswerBank.getSets()
+        }
+        if (grade == "10" && cleanSubj == "භූගෝල විද්‍යාව") {
+            return GeographyG10ShortAnswerBank.getSets()
+        }
+        if (grade == "11" && cleanSubj == "ICT") {
+            return IctG11ShortAnswerBank.getSets()
+        }
+        if (grade == "10" && cleanSubj == "ICT") {
+            return IctG10ShortAnswerBank.getSets()
+        }
+        if (grade == "11" && cleanSubj == "ව්‍යාපාර හා ගිණුම්කරණය") {
+            return CommerceG11ShortAnswerBank.getSets()
+        }
+        if (grade == "10" && cleanSubj == "ව්‍යාපාර හා ගිණුම්කරණය") {
+            return CommerceG10ShortAnswerBank.getSets()
+        }
+        if (grade == "11" && cleanSubj == "පුරවැසි අධ්‍යාපනය") {
+            return CivicsG11ShortAnswerBank.getSets()
+        }
+        if (grade == "11" && cleanSubj == "සෞඛ්‍ය හා ශාරීරික අධ්‍යාපනය") {
+            return HealthG11ShortAnswerBank.getSets()
+        }
+        if (grade == "10" && cleanSubj == "පුරවැසි අධ්‍යාපනය") {
+            return CivicsG10ShortAnswerBank.getSets()
+        }
+        if (grade == "10" && cleanSubj == "සෞඛ්‍ය හා ශාරීරික අධ්‍යාපනය") {
+            return HealthG10ShortAnswerBank.getSets()
+        }
+        if (grade == "11" && (cleanSubj == "කෘෂි විද්‍යාව" || cleanSubj == "කෘෂි හා ආහාර තාක්ෂණය")) {
+            return AgriG11ShortAnswerBank.getSets()
+        }
+        if (grade == "10" && (cleanSubj == "කෘෂි විද්‍යාව" || cleanSubj == "කෘෂි හා ආහාර තාක්ෂණය")) {
+            return AgriG10ShortAnswerBank.getSets()
+        }
+        if (grade == "11" && cleanSubj == "නර්තනය") {
+            return DancingG11ShortAnswerBank.getSets()
+        }
+        if (grade == "10" && cleanSubj == "නර්තනය") {
+            return DancingG10ShortAnswerBank.getSets()
+        }
+        if (grade == "11" && cleanSubj == "සංගීතය") {
+            return MusicG11ShortAnswerBank.getSets()
+        }
+        if (grade == "10" && cleanSubj == "සංගීතය") {
+            return MusicG10ShortAnswerBank.getSets()
+        }
+        if (grade == "11" && cleanSubj == "චිත්‍ර කලාව") {
+            return ArtG11ShortAnswerBank.getSets()
+        }
+        if (grade == "10" && cleanSubj == "චිත්‍ර කලාව") {
+            return ArtG10ShortAnswerBank.getSets()
+        }
         val categories = SubjectMasterRepository.getCategoriesForSubject(cleanSubj)
         val icon = getSubjectIcon(cleanSubj)
         return (1..20).map { setNum ->
@@ -108,17 +198,17 @@ object ShortAnswerMasterRepository {
                 "කාන්තාරකරණය සහ ජල අර්බුදය", "ජෛව විවිධත්වය සහ සංරක්ෂණ කලාප", "GIS සහ දුරස්ථ සංවේදනය", "ශ්‍රී ලංකාවේ අනාගත සංවර්ධන මාවත"
             )
             subject.contains("විද්‍යා") && !subject.contains("භූගෝල") -> if (isG10) listOf(
-                "ජීවයේ රසායනික පදනම", "පදාර්ථයේ ව්‍යුහය", "ද්‍රව්‍යවල ගුණ හා විපර්යාස", "ජීවී පටක",
-                "ආලෝකය පරාවර්තනය හා වර්තනය", "ප්‍රභාසංශ්ලේෂණය", "අම්ල, භස්ම හා ලවණ", "තාපය හා උෂ්ණත්වය",
-                "රසායනික ප්‍රතික්‍රියා", "චලිත සමීකරණ", "බලය සහ නිව්ටන් නියම", "ජීවීන්ගේ වර්ගීකරණය",
-                "ඝර්ෂණය", "කාර්යය, ශක්තිය හා ක්ෂමතාව", "පීඩනය සහ ආකිමිඩීස් නියමය", "ඉලෙක්ට්‍රොනික විද්‍යාව",
-                "පරිසර පද්ධති හා ජෛවගෝලය", "තරංග හා ශබ්දය", "භූගෝලීය සම්පත්", "ධාරා විද්‍යුතය"
+                "ජීවයේ රසායනික පදනම", "චලිතය සහ චලිත සමීකරණ", "පදාර්ථයේ ව්‍යුහය සහ පරමාණුව", "ජීවයේ ක්‍රියාකාරී ඒකකය - සෛලය",
+                "ආවර්තිතා වගුව සහ මූලද්‍රව්‍ය", "ජීවී පටක", "නිව්ටන්ගේ නියම සහ බලය", "රසායනික බන්ධන",
+                "ඝර්ෂණය සහ සමතුලිතතාව", "ශාක ආශ්‍රිත ප්‍රභාසංස්ලේෂණය", "අම්ල, භස්ම හා ලවණ", "කාර්යය, ශක්තිය සහ ක්ෂමතාව",
+                "පීඩනය සහ එහි යෙදීම්", "ජීවීන්ගේ විවිධත්වය සහ වර්ගීකරණය", "තාපය සහ උෂ්ණත්වය", "රසායනික ප්‍රතික්‍රියා සහ සමීකරණ",
+                "ආලෝකය පරාවර්තනය සහ දර්පණ", "ධාරා විද්‍යුතය සහ ගෘහ විදුලි පරිපථ", "ඉලෙක්ට්‍රොනික විද්‍යාව", "ජෛවගෝලය සහ ස්වාභාවික සම්පත්"
             ) else listOf(
-                "ජීවයේ අඛණ්ඩතාව (ප්‍රජනනය)", "පදාර්ථයේ ගුණ හා ප්‍රමාණකරණය", "ප්‍රවේණිය සහ DNA", "ආවර්තිතා වගුව හා මූලද්‍රව්‍ය",
-                "ද්‍රවවල ඝනත්වය සහ පාවීම", "ක්ෂුද්‍ර ජීව විද්‍යාව", "ලෝහ සක්‍රීයතා ශ්‍රේණිය", "කාබනික රසායනය හා හයිඩ්‍රොකාබන",
-                "චලිත ප්‍රස්ථාර සහ ප්‍රවේගය", "ආලෝකය සහ දෘශ්‍ය උපකරණ", "විද්‍යුත් චුම්බක ප්‍රේරණය", "ආහාර හා පෝෂණය",
-                "ස්නායු පද්ධතිය සහ සංවේදක", "විද්‍යුත් පරිපථ සහ ගෘහ විදුලිය", "විකිරණශීලීතාව සහ න්‍යෂ්ටික ශක්තිය", "ශාක හෝමෝන සහ චලන",
-                "බන්ධන සහ අණුක ව්‍යුහ", "බහිස්ස්‍රාවය සහ වකුගඩු", "යාන්ත්‍ර විද්‍යාව හා සරල යන්ත්‍ර", "දේශගුණ විපර්යාස සහ තිරසාර පරිසරය"
+                "සෛල විභාජනය", "ප්‍රවේණිය සහ මෙන්ඩලීය ආවේණිය", "මිනිසාගේ රුධිර ගණ, ලිංග නිර්ණය හා විකෘති", "ප්‍රභාසංස්ලේෂණය",
+                "සෛලීය ශ්වසනය", "ශාක තුළ ද්‍රව්‍ය පරිවහනය සහ උත්ස්වේදනය", "පදාර්ථයේ ප්‍රමාණාත්මක සබඳතා සහ මවුල සංකල්පය", "රසායනික ප්‍රතික්‍රියා වේගය",
+                "රසායනික ප්‍රතික්‍රියා ආශ්‍රිත තාප විපර්යාස", "විද්‍යුත් රසායනික කෝෂ සහ ලෝහ විඛාදනය", "විද්‍යුත් විච්ඡේදනය සහ විද්‍යුත් විච්ඡේද්‍ය", "ලෝහ නිස්සාරණය සහ ලෝහ විද්‍යාව",
+                "කාබනික රසායනය සහ හයිඩ්‍රොකාබන", "බහුඅවයවික සහ කාබනික යෙදීම්", "තරංග චලිතය සහ ධ්වනිය", "ආලෝක වර්තනය",
+                "කාච, දෘෂ්ටි උපකරණ සහ මිනිස් ඇස", "විද්‍යුත් චුම්භකත්වය සහ විද්‍යුත් චුම්භක ප්‍රේරණය", "ඉලෙක්ට්‍රොනික්ස් සහ මූලික තාර්කික ද්වාර", "ජෛවගෝලයේ සමතුලිතතාව සහ තිරසාර පරිසරය"
             )
             subject.contains("ගණිත") -> if (isG10) listOf(
                 "පරිමිතිය", "වර්ගමූලය", "භාග", "දර්ශක හා ලඝුගණක",
@@ -280,6 +370,96 @@ object ShortAnswerMasterRepository {
     // Returns exactly 10 distinct, syllabus-aligned questions for the specified set
     fun getQuestions(grade: String, subjectName: String, setNumber: Int): List<ShortAnswerQuestion> {
         val cleanSubj = cleanSubject(subjectName)
+        if (grade == "11" && cleanSubj == "විද්‍යාව") {
+            return ScienceG11ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "10" && cleanSubj == "විද්‍යාව") {
+            return ScienceG10ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "11" && cleanSubj == "ගණිතය") {
+            return MathsG11ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "10" && cleanSubj == "ගණිතය") {
+            return MathsG10ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "11" && cleanSubj == "ඉතිහාසය") {
+            return HistoryG11ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "10" && cleanSubj == "ඉතිහාසය") {
+            return HistoryG10ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "11" && cleanSubj == "සිංහල") {
+            return SinhalaG11ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "10" && cleanSubj == "සිංහල") {
+            return SinhalaG10ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "11" && cleanSubj == "English") {
+            return EnglishG11ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "10" && cleanSubj == "English") {
+            return EnglishG10ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "11" && cleanSubj == "බුද්ධ ධර්මය") {
+            return BuddhismG11ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "10" && cleanSubj == "බුද්ධ ධර්මය") {
+            return BuddhismG10ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "11" && cleanSubj == "භූගෝල විද්‍යාව") {
+            return GeographyG11ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "10" && cleanSubj == "භූගෝල විද්‍යාව") {
+            return GeographyG10ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "11" && cleanSubj == "ICT") {
+            return IctG11ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "10" && cleanSubj == "ICT") {
+            return IctG10ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "11" && cleanSubj == "ව්‍යාපාර හා ගිණුම්කරණය") {
+            return CommerceG11ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "10" && cleanSubj == "ව්‍යාපාර හා ගිණුම්කරණය") {
+            return CommerceG10ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "11" && cleanSubj == "පුරවැසි අධ්‍යාපනය") {
+            return CivicsG11ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "11" && cleanSubj == "සෞඛ්‍ය හා ශාරීරික අධ්‍යාපනය") {
+            return HealthG11ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "10" && cleanSubj == "පුරවැසි අධ්‍යාපනය") {
+            return CivicsG10ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "10" && cleanSubj == "සෞඛ්‍ය හා ශාරීරික අධ්‍යාපනය") {
+            return HealthG10ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "11" && (cleanSubj == "කෘෂි විද්‍යාව" || cleanSubj == "කෘෂි හා ආහාර තාක්ෂණය")) {
+            return AgriG11ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "10" && (cleanSubj == "කෘෂි විද්‍යාව" || cleanSubj == "කෘෂි හා ආහාර තාක්ෂණය")) {
+            return AgriG10ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "11" && cleanSubj == "නර්තනය") {
+            return DancingG11ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "10" && cleanSubj == "නර්තනය") {
+            return DancingG10ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "11" && cleanSubj == "සංගීතය") {
+            return MusicG11ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "10" && cleanSubj == "සංගීතය") {
+            return MusicG10ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "11" && cleanSubj == "චිත්‍ර කලාව") {
+            return ArtG11ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
+        if (grade == "10" && cleanSubj == "චිත්‍ර කලාව") {
+            return ArtG10ShortAnswerBank.getQuestionsForSet(setNumber)
+        }
         val categories = SubjectMasterRepository.getCategoriesForSubject(cleanSubj)
         val cat = categories.getOrNull(setNumber - 1)
 

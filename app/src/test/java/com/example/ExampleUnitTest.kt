@@ -677,53 +677,5 @@ class ExampleUnitTest {
       assertEquals("Subject $subject must have 200 completely unique questions across its 20 sets", 200, allSubjectQuestions.size)
     }
   }
-
-  @Test
-  fun testDaily10ChallengeAllSubjectsCategoriesAndQuestions() {
-    val subjects = DailyChallengeMasterRepository.allSubjects
-    assertEquals("Must have 16 subjects including mixed", 16, subjects.size)
-
-    val globalAllQuestions = mutableSetOf<String>()
-
-    for (subject in subjects) {
-      val sets = DailyChallengeMasterRepository.getSetsForSubject(subject)
-      assertEquals("Subject $subject must have exactly 20 sets", 20, sets.size)
-
-      val setTitles = sets.map { it.titleSinhala }
-      val uniqueSetTitles = setTitles.distinct()
-      assertEquals("Subject $subject must have 20 distinct set titles", 20, uniqueSetTitles.size)
-
-      val allSubjectQuestions = mutableSetOf<String>()
-      for (setNum in 1..20) {
-        val questions = DailyChallengeMasterRepository.getQuestionsForSet(subject, setNum)
-        assertEquals("Subject $subject Set $setNum must have exactly 10 questions", 10, questions.size)
-
-        for (q in questions) {
-          assertTrue("Question prompt cannot be blank in $subject Set $setNum", q.question.isNotBlank())
-          assertEquals("Question must have exactly 4 options in $subject Set $setNum", 4, q.options.size)
-          assertEquals("Question must have 4 DISTINCT options in $subject Set $setNum: ${q.options}", 4, q.options.distinct().size)
-          assertTrue("Correct index must be 0..3 in $subject Set $setNum", q.correctIndex in 0..3)
-          assertTrue("Explanation cannot be blank in $subject Set $setNum", q.explanation.isNotBlank())
-
-          // Check subject-level uniqueness
-          assertFalse(
-            "DUPLICATE QUESTION DETECTED in $subject! Set $setNum Question: '${q.question}' already exists!",
-            allSubjectQuestions.contains(q.question)
-          )
-          allSubjectQuestions.add(q.question)
-
-          // Check global uniqueness across all 16 subjects
-          assertFalse(
-            "GLOBAL DUPLICATE QUESTION DETECTED across subjects! Subject $subject Set $setNum Question: '${q.question}' already exists!",
-            globalAllQuestions.contains(q.question)
-          )
-          globalAllQuestions.add(q.question)
-        }
-      }
-      assertEquals("Subject $subject must have 200 completely unique questions across its 20 sets", 200, allSubjectQuestions.size)
-    }
-
-    assertEquals("Total unique questions across all 16 subjects (320 sets) must be exactly 3,200", 3200, globalAllQuestions.size)
-  }
 }
 

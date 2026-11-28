@@ -635,7 +635,7 @@ fun GradesHomeScreen(
           )
         }
 
-        // Row 6: Short Answer Evaluation & Daily 10 Challenge
+        // Row 6: Short Answer Evaluation
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -648,16 +648,6 @@ fun GradesHomeScreen(
             badgeColor = Color(0xFF38BDF8),
             modifier = Modifier.weight(1f),
             onClick = { onOpenInteractiveQaHub(QaHubTab.SHORT_ANSWER) }
-          )
-
-          FeatureSubCardWithBg(
-            title = "12. දිනපතා මිශ්‍ර ප්‍රශ්න 10",
-            subtitle = "Streak & Score පරීක්ෂණය",
-            emoji = "🎯",
-            badgeText = "DAILY 10",
-            badgeColor = Color(0xFF10B981),
-            modifier = Modifier.weight(1f),
-            onClick = { onOpenInteractiveQaHub(QaHubTab.DAILY_CHALLENGE) }
           )
         }
 
@@ -4280,7 +4270,7 @@ fun SubjectContentScreen(
                   color = Color(0xFF0284C7)
                 ) {
                   Text(
-                    text = "6 MODES",
+                    text = "5 MODES",
                     color = Color.White,
                     fontSize = 7.5.sp,
                     fontWeight = FontWeight.ExtraBold,
@@ -4289,7 +4279,7 @@ fun SubjectContentScreen(
                 }
               }
               Text(
-                text = "කෙටි පිළිතුරු • Flashcards • Daily 10 • ගැලපීම්",
+                text = "කෙටි පිළිතුරු • Flashcards • ගැලපීම්",
                 fontSize = 8.5.sp,
                 color = Color(0xFF94A3B8),
                 maxLines = 1,

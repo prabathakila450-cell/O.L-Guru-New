@@ -43,7 +43,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.*
 
 // ==============================================================================
@@ -1770,44 +1775,195 @@ fun TimedPastPaperSimulatorScreen(
       CompletionTrackingStore.getCompletedTimedPaperKeys(context).forEach { put(it, true) }
     }
   }
+  val timedProgressMap = remember {
+    mutableStateMapOf<String, CompletionTrackingStore.TimedPastPaperProgress>().apply {
+      putAll(CompletionTrackingStore.getAllTimedPaperProgress(context))
+    }
+  }
+
+  val subjects = remember {
+    listOf(
+      "විද්‍යාව (Science)",
+      "ගණිතය (Mathematics)",
+      "ඉතිහාසය (History)",
+      "සිංහල (Sinhala)",
+      "ඉංග්‍රීසි (English)",
+      "බුද්ධ ධර්මය (Buddhism)",
+      "තොරතුරු තාක්ෂණය (ICT)",
+      "ව්‍යාපාර හා ගිණුම්කරණය (Commerce)",
+      "පුරවැසි අධ්‍යාපනය (Civics)",
+      "භූගෝල විද්‍යාව (Geography)",
+      "සෞඛ්‍ය හා ශාරීරික අධ්‍යාපනය (Health)",
+      "කෘෂි විද්‍යාව (Agriculture)",
+      "චිත්‍ර කලාව (Art)",
+      "සංගීතය (Music)",
+      "නර්තනය (Dancing)"
+    )
+  }
+  val years = remember { listOf("2024", "2023", "2022", "2021", "2020", "2019", "2018") }
+  val dateFormat = remember { SimpleDateFormat("yyyy-MM-dd • HH:mm", Locale.getDefault()) }
 
   var selectedYear by remember { mutableStateOf("2023") }
   var selectedSubject by remember { mutableStateOf("විද්‍යාව (Science)") }
   var examDurationMinutes by remember { mutableIntStateOf(60) } // Default 60 Minutes as requested
+  var yearFilter by remember { mutableStateOf("ALL") } // ALL, COMPLETED, UNATTEMPTED
+  var historyScopeSubjectOnly by remember { mutableStateOf(false) }
+  var showHistoryDialog by remember { mutableStateOf(false) }
+  var historyPaperKeyFilter by remember { mutableStateOf<String?>(null) }
+  var showResetHistoryConfirmDialog by remember { mutableStateOf(false) }
+
   var isExamRunning by remember { mutableStateOf(false) }
   var isExamFinished by remember { mutableStateOf(false) }
+  var isReviewMode by remember { mutableStateOf(false) }
+  var reviewAttemptRecord by remember { mutableStateOf<CompletionTrackingStore.TimedPastPaperAttemptRecord?>(null) }
+  var examSessionNonce by remember { mutableIntStateOf(0) }
   var currentQuestionIndex by remember { mutableIntStateOf(0) }
   val studentAnswers = remember { mutableStateMapOf<Int, Int>() } // questionId -> optionIndex
   var remainingSeconds by remember { mutableIntStateOf(60 * 60) } // 60 minutes = 3600 seconds
-
-  // Persist completion when timed past paper finishes
-  LaunchedEffect(isExamFinished) {
-    if (isExamFinished) {
-      CompletionTrackingStore.markTimedPaperCompleted(context, selectedSubject, selectedYear)
-      completedTimedPapers[CompletionTrackingStore.timedPaperKey(selectedSubject, selectedYear)] = true
-    }
-  }
 
   // Fetch exactly 60 questions for the selected subject and year, strictly interleaved across diverse topics
   val examQuestions = remember(selectedSubject, selectedYear) {
     TimedPastPaperRepository.getQuestionsForExam(selectedSubject, selectedYear)
   }
 
+  fun isPaperDone(subj: String, yr: String): Boolean {
+    val key = CompletionTrackingStore.timedPaperKey(subj, yr)
+    return timedProgressMap.containsKey(key) || completedTimedPapers[key] == true
+  }
+
+  fun startFreshExam(targetSubject: String, targetYear: String, durationMins: Int) {
+    selectedSubject = targetSubject
+    selectedYear = targetYear
+    examDurationMinutes = durationMins
+    remainingSeconds = durationMins * 60
+    studentAnswers.clear()
+    currentQuestionIndex = 0
+    isReviewMode = false
+    reviewAttemptRecord = null
+    isExamFinished = false
+    isExamRunning = true
+    examSessionNonce++
+  }
+
+  fun openAttemptReview(
+    targetSubject: String,
+    targetYear: String,
+    attempt: CompletionTrackingStore.TimedPastPaperAttemptRecord
+  ) {
+    selectedSubject = targetSubject
+    selectedYear = targetYear
+    examDurationMinutes = attempt.modeMinutes
+    studentAnswers.clear()
+    studentAnswers.putAll(attempt.userAnswers)
+    currentQuestionIndex = 0
+    isReviewMode = true
+    reviewAttemptRecord = attempt
+    isExamRunning = false
+    isExamFinished = true
+    showHistoryDialog = false
+  }
+
+  fun finishAndRecordExam() {
+    if (!isExamRunning || isExamFinished) return
+    isExamRunning = false
+    isExamFinished = true
+    isReviewMode = false
+    reviewAttemptRecord = null
+
+    val questionsList = examQuestions.ifEmpty { samplePastPaperQuestions }
+    val score = questionsList.count { studentAnswers[it.id] == it.correctOptionIndex }
+    val totalCount = questionsList.size.coerceAtLeast(1)
+    val wrongCount = (totalCount - score).coerceAtLeast(0)
+
+    val updatedProgress = CompletionTrackingStore.recordTimedPaperAttempt(
+      context = context,
+      subject = selectedSubject,
+      year = selectedYear,
+      modeMinutes = examDurationMinutes,
+      score = score,
+      totalQuestions = totalCount,
+      wrongCount = wrongCount,
+      userAnswers = studentAnswers.toMap()
+    )
+    timedProgressMap[updatedProgress.paperKey] = updatedProgress
+    completedTimedPapers[updatedProgress.paperKey] = true
+  }
+
   // Countdown Timer Effect
-  LaunchedEffect(isExamRunning, remainingSeconds) {
+  LaunchedEffect(isExamRunning, remainingSeconds, examSessionNonce) {
     if (isExamRunning && remainingSeconds > 0) {
       delay(1000L)
       remainingSeconds--
     } else if (isExamRunning && remainingSeconds == 0) {
-      isExamRunning = false
-      isExamFinished = true
+      finishAndRecordExam()
     }
   }
 
   val examListState = rememberLazyListState()
   // Auto-scroll to top of question on question change
-  LaunchedEffect(currentQuestionIndex) {
+  LaunchedEffect(currentQuestionIndex, examSessionNonce) {
     examListState.animateScrollToItem(0)
+  }
+
+  val completedYearsCount = remember(selectedSubject, timedProgressMap.size, completedTimedPapers.size) {
+    years.count { yr -> isPaperDone(selectedSubject, yr) }
+  }
+  val unattemptedYearsCount = (years.size - completedYearsCount).coerceAtLeast(0)
+  val nextUnattemptedYear = remember(selectedSubject, selectedYear, timedProgressMap.size, completedTimedPapers.size) {
+    val unattempted = years.filter { !isPaperDone(selectedSubject, it) }
+    unattempted.firstOrNull { it != selectedYear } ?: unattempted.firstOrNull()
+  }
+
+  data class TimedHistoryRow(
+    val subject: String,
+    val year: String,
+    val paperKey: String,
+    val attemptCount: Int,
+    val attempt: CompletionTrackingStore.TimedPastPaperAttemptRecord
+  )
+
+  val allHistoryRows = remember(timedProgressMap.toMap(), completedTimedPapers.toMap()) {
+    val rows = mutableListOf<TimedHistoryRow>()
+    val seenKeys = mutableSetOf<String>()
+    timedProgressMap.values.forEach { prog ->
+      seenKeys.add(prog.paperKey)
+      prog.attempts.forEach { att ->
+        rows.add(
+          TimedHistoryRow(
+            subject = prog.subject,
+            year = prog.year,
+            paperKey = prog.paperKey,
+            attemptCount = prog.attemptCount,
+            attempt = att
+          )
+        )
+      }
+    }
+    completedTimedPapers.keys.forEach { key ->
+      if (!seenKeys.contains(key)) {
+        val parts = key.split("__")
+        if (parts.size == 2) {
+          rows.add(
+            TimedHistoryRow(
+              subject = parts[0],
+              year = parts[1],
+              paperKey = key,
+              attemptCount = 1,
+              attempt = CompletionTrackingStore.TimedPastPaperAttemptRecord(
+                attemptNumber = 1,
+                modeMinutes = 60,
+                score = 0,
+                totalQuestions = 60,
+                percentage = 0,
+                wrongCount = 0,
+                completedAt = 0L
+              )
+            )
+          )
+        }
+      }
+    }
+    rows.sortedWith(compareByDescending<TimedHistoryRow> { it.attempt.completedAt }.thenByDescending { it.attempt.attemptNumber })
   }
 
   Scaffold(
@@ -1825,7 +1981,7 @@ fun TimedPastPaperSimulatorScreen(
               text = if (isExamRunning) {
                 "විභාග කාලය: ${remainingSeconds / 60}m ${String.format("%02d", remainingSeconds % 60)}s • ප්‍රශ්න 60"
               } else {
-                "$selectedSubject - $selectedYear O/L (ප්‍රශ්න 60 • විනාඩි 60)"
+                "$selectedSubject - $selectedYear O/L (ප්‍රශ්න 60 • විනාඩි $examDurationMinutes)"
               },
               fontSize = 10.5.sp,
               color = if (isExamRunning && remainingSeconds < 300) Color(0xFFF87171) else Color(0xFFBAE6FD)
@@ -1840,10 +1996,7 @@ fun TimedPastPaperSimulatorScreen(
         actions = {
           if (isExamRunning) {
             Button(
-              onClick = {
-                isExamRunning = false
-                isExamFinished = true
-              },
+              onClick = { finishAndRecordExam() },
               colors = ButtonDefaults.buttonColors(
                 containerColor = Color(0xFFDC2626),
                 contentColor = Color.White
@@ -1864,6 +2017,17 @@ fun TimedPastPaperSimulatorScreen(
   ) { padding ->
     if (!isExamRunning && !isExamFinished) {
       // 1. Pre-Exam Setup View (100% Scrollable Top-to-Bottom)
+      val filteredYears = remember(years, yearFilter, selectedSubject, timedProgressMap.size, completedTimedPapers.size) {
+        when (yearFilter) {
+          "COMPLETED" -> years.filter { isPaperDone(selectedSubject, it) }
+          "UNATTEMPTED" -> years.filter { !isPaperDone(selectedSubject, it) }
+          else -> years
+        }
+      }
+      val selectedPaperKey = CompletionTrackingStore.timedPaperKey(selectedSubject, selectedYear)
+      val selectedPaperCompleted = isPaperDone(selectedSubject, selectedYear)
+      val selectedPaperProgress = timedProgressMap[selectedPaperKey]
+
       LazyColumn(
         modifier = Modifier
           .fillMaxSize()
@@ -1889,23 +2053,6 @@ fun TimedPastPaperSimulatorScreen(
               Spacer(modifier = Modifier.height(10.dp))
 
               Text("විෂය (Subject — 15 O/L Subjects):", color = Color(0xFFBAE6FD), fontSize = 11.5.sp)
-              val subjects = listOf(
-                "විද්‍යාව (Science)",
-                "ගණිතය (Mathematics)",
-                "ඉතිහාසය (History)",
-                "සිංහල (Sinhala)",
-                "ඉංග්‍රීසි (English)",
-                "බුද්ධ ධර්මය (Buddhism)",
-                "තොරතුරු තාක්ෂණය (ICT)",
-                "ව්‍යාපාර හා ගිණුම්කරණය (Commerce)",
-                "පුරවැසි අධ්‍යාපනය (Civics)",
-                "භූගෝල විද්‍යාව (Geography)",
-                "සෞඛ්‍ය හා ශාරීරික අධ්‍යාපනය (Health)",
-                "කෘෂි විද්‍යාව (Agriculture)",
-                "චිත්‍ර කලාව (Art)",
-                "සංගීතය (Music)",
-                "නර්තනය (Dancing)"
-              )
               LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 4.dp)) {
                 items(subjects) { subj ->
                   val isSel = selectedSubject == subj
@@ -1940,40 +2087,313 @@ fun TimedPastPaperSimulatorScreen(
 
               Spacer(modifier = Modifier.height(8.dp))
 
-              Text("වසර (Year):", color = Color(0xFFBAE6FD), fontSize = 11.5.sp)
-              val years = listOf("2024", "2023", "2022", "2021", "2020", "2019", "2018")
-              LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 4.dp)) {
-                items(years) { yr ->
-                  val isSel = selectedYear == yr
-                  val isYearCompleted = completedTimedPapers[
-                    CompletionTrackingStore.timedPaperKey(selectedSubject, yr)
-                  ] == true
-                  FilterChip(
-                    selected = isSel,
-                    onClick = { selectedYear = yr },
-                    colors = FilterChipDefaults.filterChipColors(
-                      containerColor = Color(0xFF0F172A),
-                      labelColor = Color(0xFFE2E8F0),
-                      selectedContainerColor = Color(0xFF0284C7),
-                      selectedLabelColor = Color.White
-                    ),
-                    border = FilterChipDefaults.filterChipBorder(
-                      enabled = true,
-                      selected = isSel,
-                      borderColor = Color(0xFF334155),
-                      selectedBorderColor = Color(0xFF38BDF8)
-                    ),
+              // Subject Completion Summary + Next Unattempted Year Jump + History Trigger
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color(0xFF0F172A),
+                border = BorderStroke(1.dp, Color(0xFF334155)),
+                modifier = Modifier.fillMaxWidth()
+              ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                  ) {
+                    Text(
+                      text = "කළ වසර: $completedYearsCount / ${years.size}",
+                      color = Color(0xFF6EE7B7),
+                      fontSize = 12.sp,
+                      fontWeight = FontWeight.Bold,
+                      modifier = Modifier.testTag("timed_subject_completed_counter")
+                    )
+                    Text(
+                      text = "${(completedYearsCount * 100) / years.size}% අවසන්",
+                      color = Color(0xFF38BDF8),
+                      fontSize = 11.sp,
+                      fontWeight = FontWeight.Bold
+                    )
+                  }
+
+                  LinearProgressIndicator(
+                    progress = { completedYearsCount.toFloat() / years.size.toFloat() },
                     modifier = Modifier
-                      .defaultMinSize(minHeight = 48.dp)
-                      .testTag("timed_year_chip_$yr"),
-                    label = {
+                      .fillMaxWidth()
+                      .height(6.dp)
+                      .clip(RoundedCornerShape(4.dp)),
+                    color = Color(0xFF10B981),
+                    trackColor = Color(0xFF1E293B)
+                  )
+
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                  ) {
+                    if (nextUnattemptedYear != null) {
+                      Button(
+                        onClick = {
+                          selectedYear = nextUnattemptedYear
+                          yearFilter = "ALL"
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                          containerColor = Color(0xFF059669),
+                          contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                          .weight(1f)
+                          .defaultMinSize(minHeight = 40.dp)
+                          .testTag("timed_next_unattempted_year_btn")
+                      ) {
+                        Text(
+                          text = "මීළඟ නොකළ වසර ($nextUnattemptedYear) →",
+                          fontSize = 11.sp,
+                          fontWeight = FontWeight.Bold,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis
+                        )
+                      }
+                    } else {
+                      Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xFF065F46).copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, Color(0xFF10B981)),
+                        modifier = Modifier.weight(1f)
+                      ) {
+                        Text(
+                          text = "සියලු වසර ${years.size} අවසන් ✓",
+                          color = Color(0xFF6EE7B7),
+                          fontSize = 11.sp,
+                          fontWeight = FontWeight.Bold,
+                          textAlign = TextAlign.Center,
+                          modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                        )
+                      }
+                    }
+
+                    OutlinedButton(
+                      onClick = {
+                        historyPaperKeyFilter = null
+                        showHistoryDialog = true
+                      },
+                      border = BorderStroke(1.dp, Color(0xFF38BDF8)),
+                      shape = RoundedCornerShape(8.dp),
+                      contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                      modifier = Modifier
+                        .defaultMinSize(minHeight = 40.dp)
+                        .testTag("timed_open_history_dialog_btn")
+                    ) {
+                      Icon(
+                        Icons.Default.History,
+                        contentDescription = "Past Paper History",
+                        tint = Color(0xFF38BDF8),
+                        modifier = Modifier.size(15.dp)
+                      )
+                      Spacer(modifier = Modifier.width(4.dp))
                       Text(
-                        text = if (isYearCompleted) "$yr ✅ අවසන් කළා" else yr,
-                        fontSize = 11.5.sp,
-                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                        text = "ඉතිහාසය (${allHistoryRows.size})",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF38BDF8)
                       )
                     }
-                  )
+                  }
+                }
+              }
+
+              Spacer(modifier = Modifier.height(10.dp))
+
+              Text("වසර (Year):", color = Color(0xFFBAE6FD), fontSize = 11.5.sp)
+
+              // Year Filter Pills: සියල්ල, කළ වසර, නොකළ වසර
+              LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(top = 6.dp, bottom = 4.dp)
+              ) {
+                val filterChips = listOf(
+                  "ALL" to "සියල්ල (${years.size})",
+                  "COMPLETED" to "කළ වසර ($completedYearsCount)",
+                  "UNATTEMPTED" to "නොකළ වසර ($unattemptedYearsCount)"
+                )
+                items(filterChips) { (key, label) ->
+                  val isFilterSelected = yearFilter == key
+                  Surface(
+                    onClick = { yearFilter = key },
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isFilterSelected) Color(0xFF38BDF8) else Color(0xFF0F172A),
+                    border = BorderStroke(1.dp, if (isFilterSelected) Color(0xFF38BDF8) else Color(0xFF334155)),
+                    modifier = Modifier
+                      .defaultMinSize(minHeight = 36.dp)
+                      .testTag("timed_year_filter_$key")
+                  ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                      Text(
+                        text = label,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isFilterSelected) Color(0xFF0F172A) else Color(0xFFE2E8F0)
+                      )
+                    }
+                  }
+                }
+              }
+
+              if (filteredYears.isEmpty()) {
+                Surface(
+                  shape = RoundedCornerShape(10.dp),
+                  color = Color(0xFF0F172A),
+                  border = BorderStroke(1.dp, Color(0xFF334155)),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp)
+                ) {
+                  Row(
+                    modifier = Modifier.padding(10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                  ) {
+                    Text(
+                      text = if (yearFilter == "COMPLETED") {
+                        "මෙම විෂය සඳහා තවම කළ වසරක් නොමැත."
+                      } else {
+                        "සියලුම වසර දැනටමත් සම්පූර්ණ කර ඇත!"
+                      },
+                      color = Color(0xFFCBD5E1),
+                      fontSize = 11.sp,
+                      modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { yearFilter = "ALL" }) {
+                      Text("සියල්ල පෙන්වන්න", fontSize = 11.sp, color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold)
+                    }
+                  }
+                }
+              } else {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+                  items(filteredYears) { yr ->
+                    val isSel = selectedYear == yr
+                    val isYearCompleted = isPaperDone(selectedSubject, yr)
+                    val yrAttempts = timedProgressMap[CompletionTrackingStore.timedPaperKey(selectedSubject, yr)]?.attemptCount ?: 0
+                    FilterChip(
+                      selected = isSel,
+                      onClick = { selectedYear = yr },
+                      colors = FilterChipDefaults.filterChipColors(
+                        containerColor = if (isYearCompleted) Color(0xFF064E3B).copy(alpha = 0.65f) else Color(0xFF0F172A),
+                        labelColor = Color.White,
+                        selectedContainerColor = Color(0xFF0284C7),
+                        selectedLabelColor = Color.White
+                      ),
+                      border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = isSel,
+                        borderColor = if (isYearCompleted) Color(0xFF22C55E) else Color(0xFF334155),
+                        selectedBorderColor = Color(0xFF38BDF8)
+                      ),
+                      modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("timed_year_chip_$yr"),
+                      label = {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                          Text(
+                            text = if (isYearCompleted) "$yr ✓" else yr,
+                            fontSize = 12.sp,
+                            fontWeight = if (isSel || isYearCompleted) FontWeight.Bold else FontWeight.Medium,
+                            color = Color.White
+                          )
+                          if (yrAttempts > 1) {
+                            Surface(
+                              shape = RoundedCornerShape(4.dp),
+                              color = Color(0xFF10B981).copy(alpha = 0.25f)
+                            ) {
+                              Text(
+                                text = "×$yrAttempts",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF86EFAC),
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                              )
+                            }
+                          }
+                        }
+                      }
+                    )
+                  }
+                }
+              }
+
+              // Selected Year Completion Badge, Attempt Count, Latest/Best Scores & Timestamp
+              if (selectedPaperCompleted) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                  shape = RoundedCornerShape(10.dp),
+                  color = Color(0xFF065F46).copy(alpha = 0.45f),
+                  border = BorderStroke(1.dp, Color(0xFF22C55E)),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("timed_selected_year_completed_card")
+                ) {
+                  Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                      verticalAlignment = Alignment.CenterVertically
+                    ) {
+                      Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color(0xFF16A34A)
+                      ) {
+                        Text(
+                          text = if (selectedPaperProgress != null) {
+                            "කර ඇත ✓ (${selectedPaperProgress.attemptCount} වරක්)"
+                          } else {
+                            "කර ඇත ✓"
+                          },
+                          color = Color.White,
+                          fontSize = 11.sp,
+                          fontWeight = FontWeight.ExtraBold,
+                          modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                      }
+
+                      TextButton(
+                        onClick = {
+                          historyPaperKeyFilter = selectedPaperKey
+                          showHistoryDialog = true
+                        },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                        modifier = Modifier.defaultMinSize(minHeight = 32.dp)
+                      ) {
+                        Text("ඉතිහාසය ›", color = Color(0xFF86EFAC), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                      }
+                    }
+
+                    if (selectedPaperProgress != null) {
+                      Text(
+                        text = "අවසන්: ${selectedPaperProgress.latestPercentage}% (${selectedPaperProgress.latestScore}/${selectedPaperProgress.latestTotalQuestions}) | ඉහළම: ${selectedPaperProgress.bestPercentage}% (${selectedPaperProgress.bestScore}/${selectedPaperProgress.latestTotalQuestions})",
+                        color = Color(0xFFFDE68A),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold
+                      )
+                      val timeText = if (selectedPaperProgress.lastCompletedAt > 0L) {
+                        dateFormat.format(Date(selectedPaperProgress.lastCompletedAt))
+                      } else {
+                        "පෙර සම්පූර්ණ කළ"
+                      }
+                      val modeLabel = if (selectedPaperProgress.lastModeMinutes == 45) "45 Min Speed Run" else "60 Min Standard"
+                      Text(
+                        text = "අවසන් කළ වේලාව: $timeText • $modeLabel • ඕනෑම වේලාවක නැවත කළ හැක",
+                        color = Color(0xFFD1FAE5),
+                        fontSize = 10.sp
+                      )
+                    } else {
+                      Text(
+                        text = "මෙම වසර පෙර සම්පූර්ණ කර ඇත • ඕනෑම වේලාවක නැවත කළ හැක",
+                        color = Color(0xFFD1FAE5),
+                        fontSize = 10.5.sp
+                      )
+                    }
+                  }
                 }
               }
 
@@ -2038,14 +2458,10 @@ fun TimedPastPaperSimulatorScreen(
 
               Button(
                 onClick = {
-                  remainingSeconds = examDurationMinutes * 60
-                  studentAnswers.clear()
-                  currentQuestionIndex = 0
-                  isExamRunning = true
-                  isExamFinished = false
+                  startFreshExam(selectedSubject, selectedYear, examDurationMinutes)
                 },
                 colors = ButtonDefaults.buttonColors(
-                  containerColor = Color(0xFF0284C7),
+                  containerColor = if (selectedPaperCompleted) Color(0xFF059669) else Color(0xFF0284C7),
                   contentColor = Color.White
                 ),
                 shape = RoundedCornerShape(10.dp),
@@ -2055,11 +2471,228 @@ fun TimedPastPaperSimulatorScreen(
                   .testTag("timed_start_button")
               ) {
                 Text(
-                  text = "විභාගය ආරම්භ කරන්න (විනාඩි $examDurationMinutes • ප්‍රශ්න 60) 🚀",
+                  text = if (selectedPaperCompleted) {
+                    "නැවත කරන්න (Retake) • විභාගය ආරම්භ කරන්න (විනාඩි $examDurationMinutes • ප්‍රශ්න 60) 🔄"
+                  } else {
+                    "විභාගය ආරම්භ කරන්න (විනාඩි $examDurationMinutes • ප්‍රශ්න 60) 🚀"
+                  },
                   color = Color.White,
-                  fontSize = 12.5.sp,
-                  fontWeight = FontWeight.Bold
+                  fontSize = 12.sp,
+                  fontWeight = FontWeight.Bold,
+                  textAlign = TextAlign.Center
                 )
+              }
+            }
+          }
+        }
+
+        // Inline Attempt History Card (Past Paper Attempt History)
+        item {
+          val displayedRows = remember(allHistoryRows, historyScopeSubjectOnly, selectedSubject) {
+            if (historyScopeSubjectOnly) {
+              allHistoryRows.filter { it.subject == selectedSubject }
+            } else {
+              allHistoryRows
+            }
+          }
+          Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
+            border = BorderStroke(1.dp, Color(0xFF334155)),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("timed_inline_history_card")
+          ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = "📜 කළ පසුගිය ප්‍රශ්න පත්‍ර ඉතිහාසය",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.5.sp
+                  )
+                  Text(
+                    text = "Past Paper Attempt History (${displayedRows.size})",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 10.5.sp
+                  )
+                }
+                if (allHistoryRows.isNotEmpty()) {
+                  TextButton(
+                    onClick = { showResetHistoryConfirmDialog = true },
+                    modifier = Modifier.testTag("timed_reset_history_inline_btn")
+                  ) {
+                    Text(
+                      text = "Reset History",
+                      color = Color(0xFFF87171),
+                      fontSize = 11.sp,
+                      fontWeight = FontWeight.Bold
+                    )
+                  }
+                }
+              }
+
+              // Scope toggle: All Subjects vs Selected Subject
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                  onClick = { historyScopeSubjectOnly = false },
+                  shape = RoundedCornerShape(8.dp),
+                  color = if (!historyScopeSubjectOnly) Color(0xFF0284C7) else Color(0xFF0F172A),
+                  border = BorderStroke(1.dp, if (!historyScopeSubjectOnly) Color(0xFF38BDF8) else Color(0xFF334155))
+                ) {
+                  Text(
+                    text = "සියලු විෂයන් (${allHistoryRows.size})",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                  )
+                }
+                Surface(
+                  onClick = { historyScopeSubjectOnly = true },
+                  shape = RoundedCornerShape(8.dp),
+                  color = if (historyScopeSubjectOnly) Color(0xFF0284C7) else Color(0xFF0F172A),
+                  border = BorderStroke(1.dp, if (historyScopeSubjectOnly) Color(0xFF38BDF8) else Color(0xFF334155))
+                ) {
+                  Text(
+                    text = "මෙම විෂය පමණි",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                  )
+                }
+              }
+
+              if (displayedRows.isEmpty()) {
+                Surface(
+                  shape = RoundedCornerShape(10.dp),
+                  color = Color(0xFF0F172A),
+                  modifier = Modifier.fillMaxWidth()
+                ) {
+                  Text(
+                    text = "තවම සම්පූර්ණ කළ පසුගිය ප්‍රශ්න පත්‍ර වාර්තා නොමැත. විභාගයක් අවසන් කළ පසු එහි ප්‍රගතිය මෙහි සටහන් වේ.",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 11.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(14.dp)
+                  )
+                }
+              } else {
+                displayedRows.take(15).forEach { row ->
+                  val att = row.attempt
+                  val formattedTime = if (att.completedAt > 0L) dateFormat.format(Date(att.completedAt)) else "පෙර සම්පූර්ණ කළ"
+                  val modeText = if (att.modeMinutes == 45) "⚡ 45 Min Speed Run" else "🏛️ 60 Min Standard"
+                  Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF0F172A),
+                    border = BorderStroke(1.dp, Color(0xFF334155)),
+                    modifier = Modifier.fillMaxWidth()
+                  ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                      Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                      ) {
+                        Text(
+                          text = "${row.subject} • ${row.year}",
+                          fontSize = 11.5.sp,
+                          fontWeight = FontWeight.Bold,
+                          color = Color(0xFFFDE047),
+                          modifier = Modifier.weight(1f),
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis
+                        )
+                        Surface(
+                          shape = RoundedCornerShape(6.dp),
+                          color = Color(0xFF065F46)
+                        ) {
+                          Text(
+                            text = "${att.attemptNumber} වන උත්සාහය (මුළු ${row.attemptCount})",
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF6EE7B7),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                          )
+                        }
+                      }
+
+                      Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                      ) {
+                        Text(
+                          text = if (att.completedAt > 0L) {
+                            "ලකුණු: ${att.score}/${att.totalQuestions} (${att.percentage}%)"
+                          } else {
+                            "කර ඇත ✓ (පෙර වාර්තාව)"
+                          },
+                          fontSize = 11.5.sp,
+                          fontWeight = FontWeight.Bold,
+                          color = Color.White
+                        )
+                        Text(
+                          text = "$modeText • $formattedTime",
+                          fontSize = 9.5.sp,
+                          color = Color(0xFF94A3B8)
+                        )
+                      }
+
+                      Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                      ) {
+                        OutlinedButton(
+                          onClick = { openAttemptReview(row.subject, row.year, att) },
+                          border = BorderStroke(1.dp, Color(0xFF38BDF8)),
+                          shape = RoundedCornerShape(8.dp),
+                          contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                          modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 36.dp)
+                        ) {
+                          Text("📊 ප්‍රතිඵල බලන්න", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8))
+                        }
+                        Button(
+                          onClick = { startFreshExam(row.subject, row.year, att.modeMinutes) },
+                          colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
+                          shape = RoundedCornerShape(8.dp),
+                          contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                          modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 36.dp)
+                        ) {
+                          Text("🔄 නැවත කරන්න", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                      }
+                    }
+                  }
+                }
+                if (displayedRows.size > 15) {
+                  OutlinedButton(
+                    onClick = {
+                      historyPaperKeyFilter = null
+                      showHistoryDialog = true
+                    },
+                    border = BorderStroke(1.dp, Color(0xFF38BDF8)),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                  ) {
+                    Text(
+                      text = "සියලු උත්සාහයන් ${displayedRows.size} බලන්න",
+                      fontSize = 11.sp,
+                      fontWeight = FontWeight.Bold,
+                      color = Color(0xFF38BDF8)
+                    )
+                  }
+                }
               }
             }
           }
@@ -2167,7 +2800,7 @@ fun TimedPastPaperSimulatorScreen(
                     else -> Color(0xFF1E293B)
                   },
                   border = BorderStroke(
-                    1.dp, 
+                    1.dp,
                     if (isCurrent) Color(0xFF38BDF8) else if (isAnswered) Color(0xFF34D399) else Color(0xFF475569)
                   ),
                   modifier = Modifier
@@ -2343,10 +2976,7 @@ fun TimedPastPaperSimulatorScreen(
                   }
                 } else {
                   Button(
-                    onClick = {
-                      isExamRunning = false
-                      isExamFinished = true
-                    },
+                    onClick = { finishAndRecordExam() },
                     shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.buttonColors(
                       containerColor = Color(0xFF059669),
@@ -2367,11 +2997,18 @@ fun TimedPastPaperSimulatorScreen(
     } else {
       // 3. Result Sheet & Detailed Explanations (100% Scrollable Top-to-Bottom LazyColumn)
       val questionsList = examQuestions.ifEmpty { samplePastPaperQuestions }
-      var score = 0
-      questionsList.forEach { q ->
-        if (studentAnswers[q.id] == q.correctOptionIndex) score++
+      val computedScore = questionsList.count { studentAnswers[it.id] == it.correctOptionIndex }
+      val score = if (isReviewMode && reviewAttemptRecord != null && studentAnswers.isEmpty()) {
+        reviewAttemptRecord!!.score
+      } else {
+        computedScore
       }
-      val percent = if (questionsList.isNotEmpty()) (score * 100) / questionsList.size else 0
+      val totalQuestions = if (isReviewMode && reviewAttemptRecord != null && studentAnswers.isEmpty()) {
+        reviewAttemptRecord!!.totalQuestions.coerceAtLeast(1)
+      } else {
+        questionsList.size.coerceAtLeast(1)
+      }
+      val percent = (score * 100) / totalQuestions
       val grade = when {
         percent >= 75 -> "A (විශිෂ්ට සාමාර්ථ්‍යයක්)"
         percent >= 65 -> "B (ඉතා හොඳ සාමාර්ථ්‍යයක්)"
@@ -2389,6 +3026,27 @@ fun TimedPastPaperSimulatorScreen(
         contentPadding = PaddingValues(top = 14.dp, bottom = 200.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
       ) {
+        if (isReviewMode && reviewAttemptRecord != null) {
+          item {
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = Color(0xFF0C4A6E),
+              border = BorderStroke(1.dp, Color(0xFF38BDF8)),
+              modifier = Modifier.fillMaxWidth()
+            ) {
+              val ts = reviewAttemptRecord!!.completedAt
+              val timeStr = if (ts > 0L) dateFormat.format(Date(ts)) else "පෙර සම්පූර්ණ කළ වාර්තාව"
+              Text(
+                text = "📜 පෙර උත්සාහ ප්‍රතිඵල විවරණය • ${reviewAttemptRecord!!.attemptNumber} වන උත්සාහය ($timeStr)",
+                color = Color.White,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(10.dp)
+              )
+            }
+          }
+        }
+
         item {
           Card(
             shape = RoundedCornerShape(16.dp),
@@ -2403,25 +3061,47 @@ fun TimedPastPaperSimulatorScreen(
             ) {
               Text("🏆 විභාග ලකුණු වාර්තාව (Exam Results)", color = Color(0xFF86EFAC), fontWeight = FontWeight.Bold, fontSize = 15.sp)
               Spacer(modifier = Modifier.height(8.dp))
-              Text("$score / ${questionsList.size}", fontSize = 34.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+              Text("$score / $totalQuestions", fontSize = 34.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
               Text("ප්‍රතිශතය: $percent% • ශ්‍රේණිය: $grade", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFDE68A))
-              Text("විභාගය: $selectedSubject ($selectedYear) • විනාඩි 60", fontSize = 11.sp, color = Color(0xFF94A3B8))
+              Text("විභාගය: $selectedSubject ($selectedYear) • විනාඩි $examDurationMinutes", fontSize = 11.sp, color = Color(0xFF94A3B8))
               Spacer(modifier = Modifier.height(12.dp))
-              Button(
-                onClick = {
-                  isExamFinished = false
-                  isExamRunning = false
-                },
-                shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.buttonColors(
-                  containerColor = Color(0xFF0284C7),
-                  contentColor = Color.White
-                ),
-                modifier = Modifier
-                  .defaultMinSize(minHeight = 48.dp)
-                  .testTag("timed_retry_button")
+              Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
               ) {
-                Text("නැවත විභාගයක් කරන්න 🔄", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Button(
+                  onClick = {
+                    startFreshExam(selectedSubject, selectedYear, examDurationMinutes)
+                  },
+                  shape = RoundedCornerShape(8.dp),
+                  colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF059669),
+                    contentColor = Color.White
+                  ),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("timed_retake_exam_button")
+                ) {
+                  Text("නැවත කරන්න (Retake Exam) 🔄", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                  onClick = {
+                    isExamFinished = false
+                    isExamRunning = false
+                    isReviewMode = false
+                    reviewAttemptRecord = null
+                  },
+                  shape = RoundedCornerShape(8.dp),
+                  border = BorderStroke(1.dp, Color(0xFF38BDF8)),
+                  colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF38BDF8)),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("timed_retry_button")
+                ) {
+                  Text("වෙනත් වසරක් / විෂයක් තෝරන්න", color = Color(0xFF38BDF8), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
               }
             }
           }
@@ -2429,9 +3109,9 @@ fun TimedPastPaperSimulatorScreen(
 
         item {
           Text(
-            text = "📝 ප්‍රශ්නෝත්තර සහ සිංහල විවරණ (ප්‍රශ්න 60):", 
-            color = Color.White, 
-            fontWeight = FontWeight.Bold, 
+            text = "📝 ප්‍රශ්නෝත්තර සහ සිංහල විවරණ (ප්‍රශ්න 60):",
+            color = Color.White,
+            fontWeight = FontWeight.Bold,
             fontSize = 13.sp
           )
         }
@@ -2497,5 +3177,255 @@ fun TimedPastPaperSimulatorScreen(
         }
       }
     }
+  }
+
+  if (showHistoryDialog) {
+    val dialogRows = remember(allHistoryRows, historyPaperKeyFilter) {
+      if (historyPaperKeyFilter != null) {
+        allHistoryRows.filter { it.paperKey == historyPaperKeyFilter }
+      } else {
+        allHistoryRows
+      }
+    }
+    Dialog(
+      onDismissRequest = { showHistoryDialog = false },
+      properties = DialogProperties(
+        usePlatformDefaultWidth = false,
+        securePolicy = AppSecurityManager.getSecureFlagPolicy()
+      )
+    ) {
+      Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
+        border = BorderStroke(1.dp, Color(0xFF334155)),
+        modifier = Modifier
+          .fillMaxWidth(0.94f)
+          .heightIn(max = 580.dp)
+      ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "📜 කළ පසුගිය ප්‍රශ්න පත්‍ර ඉතිහාසය",
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+              )
+              Text(
+                text = "Past Paper Attempt History (${dialogRows.size})",
+                fontSize = 11.sp,
+                color = Color(0xFF94A3B8)
+              )
+            }
+            IconButton(onClick = { showHistoryDialog = false }) {
+              Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+            }
+          }
+
+          if (historyPaperKeyFilter != null) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              Text(
+                text = "තෝරාගත් ප්‍රශ්න පත්‍රයේ උත්සාහයන් පමණි",
+                fontSize = 11.sp,
+                color = Color(0xFFFDE047),
+                fontWeight = FontWeight.SemiBold
+              )
+              TextButton(onClick = { historyPaperKeyFilter = null }) {
+                Text("සියල්ල පෙන්වන්න", fontSize = 10.5.sp, color = Color(0xFF38BDF8))
+              }
+            }
+          }
+
+          Spacer(modifier = Modifier.height(6.dp))
+
+          if (dialogRows.isEmpty()) {
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = Color(0xFF1E293B),
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 16.dp)
+            ) {
+              Column(
+                modifier = Modifier.padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+              ) {
+                Text("📭", fontSize = 28.sp)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                  text = "තවම සම්පූර්ණ කළ පසුගිය ප්‍රශ්න පත්‍ර වාර්තා නොමැත.",
+                  fontSize = 12.sp,
+                  color = Color(0xFFCBD5E1),
+                  textAlign = TextAlign.Center
+                )
+              }
+            }
+          } else {
+            LazyColumn(
+              modifier = Modifier
+                .weight(1f, fill = false)
+                .fillMaxWidth(),
+              verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              items(dialogRows) { row ->
+                val att = row.attempt
+                val formattedTime = if (att.completedAt > 0L) dateFormat.format(Date(att.completedAt)) else "පෙර සම්පූර්ණ කළ"
+                val modeText = if (att.modeMinutes == 45) "⚡ 45 Min Speed Run" else "🏛️ 60 Min Standard"
+                Surface(
+                  shape = RoundedCornerShape(12.dp),
+                  color = Color(0xFF1E293B),
+                  border = BorderStroke(1.dp, Color(0xFF334155)),
+                  modifier = Modifier.fillMaxWidth()
+                ) {
+                  Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                      verticalAlignment = Alignment.CenterVertically
+                    ) {
+                      Text(
+                        text = "${row.subject} • ${row.year}",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFFDE047),
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                      )
+                      Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFF065F46)) {
+                        Text(
+                          text = "${att.attemptNumber} වන උත්සාහය (මුළු ${row.attemptCount})",
+                          fontSize = 9.5.sp,
+                          fontWeight = FontWeight.Bold,
+                          color = Color(0xFF6EE7B7),
+                          modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                      }
+                    }
+
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                      verticalAlignment = Alignment.CenterVertically
+                    ) {
+                      Text(
+                        text = if (att.completedAt > 0L) {
+                          "ලකුණු: ${att.score}/${att.totalQuestions} (${att.percentage}%) • වැරදි: ${att.wrongCount}"
+                        } else {
+                          "කර ඇත ✓ (පෙර වාර්තාව)"
+                        },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                      )
+                      Text(
+                        text = "$modeText • $formattedTime",
+                        fontSize = 9.5.sp,
+                        color = Color(0xFF94A3B8)
+                      )
+                    }
+
+                    Spacer(modifier = Modifier.height(2.dp))
+
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                      OutlinedButton(
+                        onClick = { openAttemptReview(row.subject, row.year, att) },
+                        border = BorderStroke(1.dp, Color(0xFF38BDF8)),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier
+                          .weight(1f)
+                          .defaultMinSize(minHeight = 34.dp)
+                      ) {
+                        Text("📊 ප්‍රතිඵල බලන්න", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8))
+                      }
+                      Button(
+                        onClick = {
+                          showHistoryDialog = false
+                          startFreshExam(row.subject, row.year, att.modeMinutes)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier
+                          .weight(1f)
+                          .defaultMinSize(minHeight = 34.dp)
+                      ) {
+                        Text("🔄 නැවත කරන්න", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          if (allHistoryRows.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+              onClick = { showResetHistoryConfirmDialog = true },
+              border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.7f)),
+              shape = RoundedCornerShape(8.dp),
+              modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 38.dp)
+                .testTag("timed_reset_history_dialog_btn")
+            ) {
+              Icon(Icons.Default.DeleteSweep, contentDescription = null, tint = Color(0xFFF87171), modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text(
+                text = "Reset History (ඉතිහාසය යළි සකසන්න)",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFFF87171)
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (showResetHistoryConfirmDialog) {
+    AlertDialog(
+      onDismissRequest = { showResetHistoryConfirmDialog = false },
+      title = { Text("පසුගිය ප්‍රශ්න පත්‍ර ඉතිහාසය යළි සකසන්නද?", fontWeight = FontWeight.Bold) },
+      text = {
+        Text(
+          "Timed Past Paper Simulator හි සුරැකි කළ පසුගිය ප්‍රශ්න පත්‍ර සහ උත්සාහ ඉතිහාස වාර්තා පමණක් මකා දමන්නද? කිසිදු ප්‍රශ්න පත්‍රයක් හෝ ප්‍රශ්නයක් මැකී නොයයි."
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            CompletionTrackingStore.clearAllTimedPaperHistory(context)
+            timedProgressMap.clear()
+            completedTimedPapers.clear()
+            yearFilter = "ALL"
+            showResetHistoryConfirmDialog = false
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
+        ) {
+          Text("ඔව්, Reset History", color = Color.White, fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showResetHistoryConfirmDialog = false }) {
+          Text("අවලංගු කරන්න")
+        }
+      },
+      properties = DialogProperties(securePolicy = AppSecurityManager.getSecureFlagPolicy())
+    )
   }
 }
