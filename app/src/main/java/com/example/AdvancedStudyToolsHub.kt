@@ -2621,7 +2621,7 @@ fun TimedPastPaperSimulatorScreen(
           .background(Color(0xFF0B132B))
           .padding(padding)
           .padding(horizontal = 14.dp),
-        contentPadding = PaddingValues(top = 14.dp, bottom = 200.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 200.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
       ) {
         // Question Progress & Timer Bar
@@ -2632,28 +2632,38 @@ fun TimedPastPaperSimulatorScreen(
             border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.4f)),
             modifier = Modifier.fillMaxWidth()
           ) {
-            Column(modifier = Modifier.padding(12.dp)) {
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
               Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top
               ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                   Text(
                     text = "ප්‍රශ්න අංක ${currentQuestionIndex + 1} / ${questionsList.size}",
                     color = Color(0xFF38BDF8),
                     fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp
                   )
                   if (currentQ.topicCategory.isNotEmpty()) {
                     Text(
                       text = "🏷️ ${currentQ.topicCategory}",
                       color = Color(0xFFFEF08A),
                       fontSize = 10.sp,
-                      fontWeight = FontWeight.SemiBold
+                      lineHeight = 13.sp,
+                      fontWeight = FontWeight.SemiBold,
+                      maxLines = 2,
+                      overflow = TextOverflow.Ellipsis
                     )
                   }
                 }
+
+                Spacer(modifier = Modifier.width(8.dp))
 
                 Surface(
                   shape = RoundedCornerShape(8.dp),
@@ -2665,12 +2675,14 @@ fun TimedPastPaperSimulatorScreen(
                     color = if (remainingSeconds < 300) Color(0xFFFCA5A5) else Color(0xFF86EFAC),
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 11.5.sp,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                   )
                 }
               }
 
-              Spacer(modifier = Modifier.height(8.dp))
+              Spacer(modifier = Modifier.height(6.dp))
 
               LinearProgressIndicator(
                 progress = { (currentQuestionIndex + 1).toFloat() / questionsList.size },
