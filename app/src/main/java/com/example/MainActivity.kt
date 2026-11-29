@@ -1046,16 +1046,19 @@ fun StudentPortalApp() {
       val existingIndex = registeredUsers.indexOfFirst {
         CloudAuthManager.normalizePhoneKey(it.usernameOrPhone) == normCloud
       }
+      val isCloudAdmin = isAuthorizedAdminUser(cloudUser.usernameOrPhone)
       if (existingIndex >= 0) {
         val local = registeredUsers[existingIndex]
         val updated = local.copy(
           fullName = cloudUser.fullName.ifBlank { local.fullName },
           password = cloudUser.password.ifBlank { local.password },
-          isApproved = cloudUser.isApproved,
-          approvalTimestamp = cloudUser.approvalTimestamp,
-          paymentStatus = cloudUser.paymentStatus,
-          requestedGradePackage = cloudUser.requestedGradePackage.ifBlank { local.requestedGradePackage },
-          approvedGrades = if (cloudUser.isApproved) {
+          isApproved = if (isCloudAdmin) true else cloudUser.isApproved,
+          approvalTimestamp = if (isCloudAdmin) (cloudUser.approvalTimestamp ?: local.approvalTimestamp) else cloudUser.approvalTimestamp,
+          paymentStatus = if (isCloudAdmin) "Approved" else cloudUser.paymentStatus,
+          requestedGradePackage = if (isCloudAdmin) "10 සහ 11 ශ්‍රේණි (Grade 10 & 11 O/L)" else cloudUser.requestedGradePackage.ifBlank { local.requestedGradePackage },
+          approvedGrades = if (isCloudAdmin) {
+            listOf("10", "11", "10 ශ්‍රේණිය", "11 ශ්‍රේණිය")
+          } else if (cloudUser.isApproved) {
             cloudUser.approvedGrades.ifEmpty { local.approvedGrades }
           } else {
             cloudUser.approvedGrades
@@ -1076,11 +1079,13 @@ fun StudentPortalApp() {
           val currentLogged = loggedInUser!!
           val updatedLogged = currentLogged.copy(
             fullName = cloudUser.fullName.ifBlank { currentLogged.fullName },
-            isApproved = cloudUser.isApproved,
-            approvalTimestamp = cloudUser.approvalTimestamp,
-            paymentStatus = cloudUser.paymentStatus,
-            requestedGradePackage = cloudUser.requestedGradePackage.ifBlank { currentLogged.requestedGradePackage },
-            approvedGrades = if (cloudUser.isApproved) {
+            isApproved = if (isCloudAdmin) true else cloudUser.isApproved,
+            approvalTimestamp = if (isCloudAdmin) (cloudUser.approvalTimestamp ?: currentLogged.approvalTimestamp) else cloudUser.approvalTimestamp,
+            paymentStatus = if (isCloudAdmin) "Approved" else cloudUser.paymentStatus,
+            requestedGradePackage = if (isCloudAdmin) "10 සහ 11 ශ්‍රේණි (Grade 10 & 11 O/L)" else cloudUser.requestedGradePackage.ifBlank { currentLogged.requestedGradePackage },
+            approvedGrades = if (isCloudAdmin) {
+              listOf("10", "11", "10 ශ්‍රේණිය", "11 ශ්‍රේණිය")
+            } else if (cloudUser.isApproved) {
               cloudUser.approvedGrades.ifEmpty { currentLogged.approvedGrades }
             } else {
               cloudUser.approvedGrades
@@ -1094,7 +1099,7 @@ fun StudentPortalApp() {
           )
           if (updatedLogged != currentLogged) {
             loggedInUser = updatedLogged
-            if (updatedLogged.isApproved && !currentLogged.isApproved && !updatedLogged.isApprovalExpired()) {
+            if (!isCloudAdmin && updatedLogged.isApproved && !currentLogged.isApproved && !updatedLogged.isApprovalExpired()) {
               saveLoggedInUserPhone(context, updatedLogged.usernameOrPhone)
               Toast.makeText(
                 context,
@@ -1805,6 +1810,11 @@ fun StudentPortalApp() {
     }
   }
   var showStagingManagerDialog by remember { mutableStateOf(false) }
+  LaunchedEffect(isAdminBarUnlocked) {
+    if (!isAdminBarUnlocked) {
+      showStagingManagerDialog = false
+    }
+  }
 
   // Load previously released items into live lists
   LaunchedEffect(Unit) {
@@ -2896,6 +2906,7 @@ fun StudentPortalApp() {
                   if (!isApprovedUser || isApprovalExpiredForLoggedInUser) {
                     showPaymentApprovalDialog = true
                   } else {
+                    authDialogInitialTab = 0
                     showAuthRequiredDialog = true
                   }
                 }
@@ -7121,6 +7132,7 @@ fun AdminBarUnlockDialog(
             errorMessage = "🔒 වැරදි උත්සාහයන් වැඩියි! කරුණාකර තත්පර $secs කට පසු නැවත උත්සාහ කරන්න."
             return@Button
           }
+          AdminSessionManager.initializeAdminRegistry(context)
           val checkResult = AdminSessionManager.verifyAdminBarUnlockCredentials(
             idNumber = idNumberInput,
             phoneOrEmail = phoneInput,
@@ -11332,8 +11344,12 @@ fun LoginAndApprovalDialog(
                   return@Button
                 }
                 if (isAuthorizedAdminUser(cleanPhone)) {
-                  Toast.makeText(context, "❌ මෙම දුරකථන අංකය / Email එක ඇඩ්මින්වරයාගේ නිල ගිණුමකි. කරුණාකර '👑 ඇඩ්මින්' මඟින් පිවිසෙන්න.", Toast.LENGTH_LONG).show()
-                  selectedTab = 1
+                  if (isAdminSectionRevealed) {
+                    Toast.makeText(context, "❌ මෙම දුරකථන අංකය / Email එක ඇඩ්මින්වරයාගේ නිල ගිණුමකි. කරුණාකර '👑 ඇඩ්මින්' මඟින් පිවිසෙන්න.", Toast.LENGTH_LONG).show()
+                    selectedTab = 1
+                  } else {
+                    Toast.makeText(context, "❌ මෙම දුරකථන අංකය / Email එක ශිෂ්‍ය ලියාපදිංචිය සඳහා භාවිත කළ නොහැක.", Toast.LENGTH_LONG).show()
+                  }
                   return@Button
                 }
 
@@ -11637,8 +11653,12 @@ fun LoginAndApprovalDialog(
                   return@OutlinedButton
                 }
                 if (isAuthorizedAdminUser(cleanPhone)) {
-                  Toast.makeText(context, "❌ මෙම දුරකථන අංකය / Email එක ඇඩ්මින්වරයාගේ නිල ගිණුමකි. කරුණාකර '👑 ඇඩ්මින්' මඟින් පිවිසෙන්න.", Toast.LENGTH_LONG).show()
-                  selectedTab = 1
+                  if (isAdminSectionRevealed) {
+                    Toast.makeText(context, "❌ මෙම දුරකථන අංකය / Email එක ඇඩ්මින්වරයාගේ නිල ගිණුමකි. කරුණාකර '👑 ඇඩ්මින්' මඟින් පිවිසෙන්න.", Toast.LENGTH_LONG).show()
+                    selectedTab = 1
+                  } else {
+                    Toast.makeText(context, "❌ මෙම දුරකථන අංකය / Email එක ශිෂ්‍ය ලියාපදිංචිය සඳහා භාවිත කළ නොහැක.", Toast.LENGTH_LONG).show()
+                  }
                   return@OutlinedButton
                 }
                 if (!isCheckingCloudStatus && !regCloudWaitVisible) {
@@ -11972,6 +11992,7 @@ fun LoginAndApprovalDialog(
                     return@Button
                   }
 
+                  AdminSessionManager.initializeAdminRegistry(context)
                   val checkResult = AdminSessionManager.verifyAdminLoginCredentials(
                     phoneOrEmail = adminPhoneOrEmail,
                     username = adminUsername,

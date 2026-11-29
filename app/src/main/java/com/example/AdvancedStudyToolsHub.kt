@@ -2043,161 +2043,72 @@ fun TimedPastPaperSimulatorScreen(
             colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
             border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.4f))
           ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            Column(modifier = Modifier.padding(14.dp)) {
               Text(
                 text = "🎯 විභාග ප්‍රශ්න පත්‍රය සහ වසර තෝරන්න:",
                 color = Color.White,
                 fontWeight = FontWeight.Bold,
                 fontSize = 14.sp
               )
-              Spacer(modifier = Modifier.height(10.dp))
-
-              Text("විෂය (Subject — 15 O/L Subjects):", color = Color(0xFFBAE6FD), fontSize = 11.5.sp)
-              LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 4.dp)) {
-                items(subjects) { subj ->
-                  val isSel = selectedSubject == subj
-                  FilterChip(
-                    selected = isSel,
-                    onClick = { selectedSubject = subj },
-                    colors = FilterChipDefaults.filterChipColors(
-                      containerColor = Color(0xFF0F172A),
-                      labelColor = Color(0xFFE2E8F0),
-                      selectedContainerColor = Color(0xFF0284C7),
-                      selectedLabelColor = Color.White
-                    ),
-                    border = FilterChipDefaults.filterChipBorder(
-                      enabled = true,
-                      selected = isSel,
-                      borderColor = Color(0xFF334155),
-                      selectedBorderColor = Color(0xFF38BDF8)
-                    ),
-                    modifier = Modifier
-                      .defaultMinSize(minHeight = 48.dp)
-                      .testTag("timed_subject_chip_$subj"),
-                    label = {
-                      Text(
-                        subj,
-                        fontSize = 11.5.sp,
-                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
-                      )
-                    }
-                  )
-                }
-              }
-
               Spacer(modifier = Modifier.height(8.dp))
 
-              // Subject Completion Summary + Next Unattempted Year Jump + History Trigger
-              Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = Color(0xFF0F172A),
-                border = BorderStroke(1.dp, Color(0xFF334155)),
+              Text("විෂය (Subject — 15 O/L Subjects):", color = Color(0xFFBAE6FD), fontSize = 11.5.sp)
+              Spacer(modifier = Modifier.height(5.dp))
+              val subjectRows = remember(subjects) { subjects.chunked(3) }
+              Column(
+                verticalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier.fillMaxWidth()
               ) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                subjectRows.forEach { rowSubjects ->
                   Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.fillMaxWidth()
                   ) {
-                    Text(
-                      text = "කළ වසර: $completedYearsCount / ${years.size}",
-                      color = Color(0xFF6EE7B7),
-                      fontSize = 12.sp,
-                      fontWeight = FontWeight.Bold,
-                      modifier = Modifier.testTag("timed_subject_completed_counter")
-                    )
-                    Text(
-                      text = "${(completedYearsCount * 100) / years.size}% අවසන්",
-                      color = Color(0xFF38BDF8),
-                      fontSize = 11.sp,
-                      fontWeight = FontWeight.Bold
-                    )
-                  }
-
-                  LinearProgressIndicator(
-                    progress = { completedYearsCount.toFloat() / years.size.toFloat() },
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .height(6.dp)
-                      .clip(RoundedCornerShape(4.dp)),
-                    color = Color(0xFF10B981),
-                    trackColor = Color(0xFF1E293B)
-                  )
-
-                  Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                  ) {
-                    if (nextUnattemptedYear != null) {
-                      Button(
-                        onClick = {
-                          selectedYear = nextUnattemptedYear
-                          yearFilter = "ALL"
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                          containerColor = Color(0xFF059669),
-                          contentColor = Color.White
-                        ),
+                    rowSubjects.forEach { subj ->
+                      val isSel = selectedSubject == subj
+                      val shortLabel = when (subj) {
+                        "විද්‍යාව (Science)" -> "විද්‍යාව"
+                        "ගණිතය (Mathematics)" -> "ගණිතය"
+                        "ඉතිහාසය (History)" -> "ඉතිහාසය"
+                        "සිංහල (Sinhala)" -> "සිංහල"
+                        "ඉංග්‍රීසි (English)" -> "ඉංග්‍රීසි"
+                        "බුද්ධ ධර්මය (Buddhism)" -> "බුද්ධ ධර්මය"
+                        "තොරතුරු තාක්ෂණය (ICT)" -> "ICT"
+                        "ව්‍යාපාර හා ගිණුම්කරණය (Commerce)" -> "වාණිජ"
+                        "පුරවැසි අධ්‍යාපනය (Civics)" -> "පුරවැසි"
+                        "භූගෝල විද්‍යාව (Geography)" -> "භූගෝලය"
+                        "සෞඛ්‍ය හා ශාරීරික අධ්‍යාපනය (Health)" -> "සෞඛ්‍ය"
+                        "කෘෂි විද්‍යාව (Agriculture)" -> "කෘෂි විද්‍යාව"
+                        "චිත්‍ර කලාව (Art)" -> "චිත්‍ර"
+                        "සංගීතය (Music)" -> "සංගීතය"
+                        "නර්තනය (Dancing)" -> "නර්තනය"
+                        else -> subj.substringBefore(" (").trim()
+                      }
+                      Surface(
+                        onClick = { selectedSubject = subj },
                         shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        color = if (isSel) Color(0xFF0284C7) else Color(0xFF0F172A),
+                        border = BorderStroke(1.dp, if (isSel) Color(0xFF38BDF8) else Color(0xFF334155)),
                         modifier = Modifier
                           .weight(1f)
-                          .defaultMinSize(minHeight = 40.dp)
-                          .testTag("timed_next_unattempted_year_btn")
+                          .defaultMinSize(minHeight = 36.dp)
+                          .testTag("timed_subject_chip_$subj")
                       ) {
-                        Text(
-                          text = "මීළඟ නොකළ වසර ($nextUnattemptedYear) →",
-                          fontSize = 11.sp,
-                          fontWeight = FontWeight.Bold,
-                          maxLines = 1,
-                          overflow = TextOverflow.Ellipsis
-                        )
+                        Box(
+                          contentAlignment = Alignment.Center,
+                          modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                        ) {
+                          Text(
+                            text = shortLabel,
+                            fontSize = 10.5.sp,
+                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSel) Color.White else Color(0xFFE2E8F0),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                          )
+                        }
                       }
-                    } else {
-                      Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color(0xFF065F46).copy(alpha = 0.45f),
-                        border = BorderStroke(1.dp, Color(0xFF10B981)),
-                        modifier = Modifier.weight(1f)
-                      ) {
-                        Text(
-                          text = "සියලු වසර ${years.size} අවසන් ✓",
-                          color = Color(0xFF6EE7B7),
-                          fontSize = 11.sp,
-                          fontWeight = FontWeight.Bold,
-                          textAlign = TextAlign.Center,
-                          modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
-                        )
-                      }
-                    }
-
-                    OutlinedButton(
-                      onClick = {
-                        historyPaperKeyFilter = null
-                        showHistoryDialog = true
-                      },
-                      border = BorderStroke(1.dp, Color(0xFF38BDF8)),
-                      shape = RoundedCornerShape(8.dp),
-                      contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                      modifier = Modifier
-                        .defaultMinSize(minHeight = 40.dp)
-                        .testTag("timed_open_history_dialog_btn")
-                    ) {
-                      Icon(
-                        Icons.Default.History,
-                        contentDescription = "Past Paper History",
-                        tint = Color(0xFF38BDF8),
-                        modifier = Modifier.size(15.dp)
-                      )
-                      Spacer(modifier = Modifier.width(4.dp))
-                      Text(
-                        text = "ඉතිහාසය (${allHistoryRows.size})",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF38BDF8)
-                      )
                     }
                   }
                 }
