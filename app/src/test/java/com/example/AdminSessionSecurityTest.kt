@@ -122,45 +122,47 @@ class AdminSessionSecurityTest {
   }
 
   @Test
-  fun adminBarUnlock_requiresIdNumberPhoneNumberAndPasswordWithoutBypass() {
-    // Missing phone number rejected immediately
-    assertFalse(
-      isValidAdminBarUnlockCredentials("200214203683", "", "Umma")
-    )
-    assertFalse(
-      isValidAdminBarUnlockCredentials("200214203683", null, "A20020521PD")
+  fun adminBarUnlock_requiresExactNameAndPasswordWithoutReuseOfLoginCredentials() {
+    // Missing name or password rejected immediately without counting as failed attempt
+    assertFalse(isValidAdminBarUnlockCredentials("", "Umma"))
+    assertFalse(isValidAdminBarUnlockCredentials(null, "Umma"))
+    assertFalse(isValidAdminBarUnlockCredentials("I Love You", ""))
+    assertFalse(isValidAdminBarUnlockCredentials("I Love You", null))
+
+    val missingName = AdminSessionManager.verifyAdminBarUnlockCredentials("", "Umma")
+    assertTrue(missingName is AdminCredentialCheckResult.Rejected)
+    assertFalse((missingName as AdminCredentialCheckResult.Rejected).countsAsFailedAttempt)
+
+    val missingPass = AdminSessionManager.verifyAdminBarUnlockCredentials("I Love You", "")
+    assertTrue(missingPass is AdminCredentialCheckResult.Rejected)
+    assertFalse((missingPass as AdminCredentialCheckResult.Rejected).countsAsFailedAttempt)
+
+    // Wrong name, wrong password, case-wrong password, or old Admin Login credentials rejected
+    val wrongName = AdminSessionManager.verifyAdminBarUnlockCredentials("Akila", "Umma")
+    assertTrue(wrongName is AdminCredentialCheckResult.Rejected)
+    assertTrue((wrongName as AdminCredentialCheckResult.Rejected).countsAsFailedAttempt)
+
+    assertTrue(
+      AdminSessionManager.verifyAdminBarUnlockCredentials("I Love You", "wrong") is AdminCredentialCheckResult.Rejected
     )
     assertTrue(
-      AdminSessionManager.verifyAdminBarUnlockCredentials("200214203683", "", "Umma") is AdminCredentialCheckResult.Rejected
+      AdminSessionManager.verifyAdminBarUnlockCredentials("I Love You", "umma") is AdminCredentialCheckResult.Rejected
+    )
+    assertTrue(
+      AdminSessionManager.verifyAdminBarUnlockCredentials("I Love You", "A20020521PD") is AdminCredentialCheckResult.Rejected
+    )
+    assertTrue(
+      AdminSessionManager.verifyAdminBarUnlockCredentials("akilaprabhath", "A20020521PD") is AdminCredentialCheckResult.Rejected
     )
 
-    // Missing ID Number or Password rejected immediately
-    assertTrue(
-      AdminSessionManager.verifyAdminBarUnlockCredentials("", "0772843861", "Umma") is AdminCredentialCheckResult.Rejected
+    // Exact Name ("I Love You") + Password ("Umma") succeeds
+    val unlockPass = AdminSessionManager.verifyAdminBarUnlockCredentials(
+      name = "I Love You",
+      pass = "Umma",
+      activeAdminIdentifier = "+94772843861"
     )
-    assertTrue(
-      AdminSessionManager.verifyAdminBarUnlockCredentials("200214203683", "0772843861", "") is AdminCredentialCheckResult.Rejected
-    )
-
-    // Wrong ID Number, unauthorized Phone Number, or wrong Password rejected
-    assertTrue(
-      AdminSessionManager.verifyAdminBarUnlockCredentials("200214203684", "0772843861", "Umma") is AdminCredentialCheckResult.Rejected
-    )
-    assertTrue(
-      AdminSessionManager.verifyAdminBarUnlockCredentials("200214203683", "0779999999", "Umma") is AdminCredentialCheckResult.Rejected
-    )
-    assertTrue(
-      AdminSessionManager.verifyAdminBarUnlockCredentials("200214203683", "0772843861", "wrong") is AdminCredentialCheckResult.Rejected
-    )
-
-    // All 3 fields valid passes for both Admin Bar password and master password
-    val unlockPass1 = AdminSessionManager.verifyAdminBarUnlockCredentials("200214203683", "0772843861", "Umma")
-    assertTrue(unlockPass1 is AdminCredentialCheckResult.Verified)
-    assertEquals("0772843861", (unlockPass1 as AdminCredentialCheckResult.Verified).normalizedIdentifier)
-
-    val unlockPass2 = AdminSessionManager.verifyAdminBarUnlockCredentials("200214203683", "+94717136085", "A20020521PD")
-    assertTrue(unlockPass2 is AdminCredentialCheckResult.Verified)
-    assertEquals("0717136085", (unlockPass2 as AdminCredentialCheckResult.Verified).normalizedIdentifier)
+    assertTrue(unlockPass is AdminCredentialCheckResult.Verified)
+    assertEquals("0772843861", (unlockPass as AdminCredentialCheckResult.Verified).normalizedIdentifier)
   }
 
   @Test

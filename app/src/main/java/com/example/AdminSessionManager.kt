@@ -62,6 +62,8 @@ object AdminSessionManager {
 
   private const val DEFAULT_ADMIN_PASSWORD = "A20020521PD"
   private const val ADMIN_NIC = "200214203683"
+  private const val ADMIN_BAR_UNLOCK_NAME = "I Love You"
+  private const val ADMIN_BAR_UNLOCK_PASSWORD = "Umma"
   private const val SESSION_INTEGRITY_SALT = "SL_OL_GURU_ADMIN_SESSION_V1"
   private const val DEFAULT_LOCAL_DEVICE_ID = "LOCAL_PREFS_DEVICE"
   const val PRIMARY_ADMIN_PHONE = "0772843861"
@@ -400,21 +402,14 @@ object AdminSessionManager {
   }
 
   fun isValidBarUnlockCredentials(
-    idNumber: String?,
-    phoneOrEmail: String?,
-    pass: String?,
-    customMasterPassword: String? = null
+    name: String?,
+    pass: String?
   ): Boolean {
-    if (idNumber.isNullOrBlank() || phoneOrEmail.isNullOrBlank() || pass.isNullOrBlank()) return false
-    if (!isAuthorizedAdminPhoneOrEmail(phoneOrEmail)) return false
-
-    val cleanId = idNumber.trim().uppercase().replace(" ", "").replace("-", "")
+    if (name.isNullOrBlank() || pass.isNullOrBlank()) return false
+    val cleanName = name.trim().replace(Regex("\\s+"), " ")
     val cleanPass = pass.trim()
-    val effectivePassword = customMasterPassword?.trim()?.takeIf { it.isNotBlank() } ?: DEFAULT_ADMIN_PASSWORD
-
-    val isIdValid = cleanId == ADMIN_NIC
-    val isPassValid = cleanPass == "Umma" || cleanPass == effectivePassword
-    return isIdValid && isPassValid
+    return cleanName.equals(ADMIN_BAR_UNLOCK_NAME, ignoreCase = true) &&
+      cleanPass == ADMIN_BAR_UNLOCK_PASSWORD
   }
 
   fun verifyAdminLoginCredentials(
@@ -451,28 +446,27 @@ object AdminSessionManager {
   }
 
   fun verifyAdminBarUnlockCredentials(
-    idNumber: String?,
-    phoneOrEmail: String?,
+    name: String?,
     pass: String?,
-    customMasterPassword: String? = null
+    activeAdminIdentifier: String = PRIMARY_ADMIN_PHONE
   ): AdminCredentialCheckResult {
-    val missingFields = collectMissingBarUnlockFieldLabels(idNumber, phoneOrEmail, pass)
+    val missingFields = collectMissingBarUnlockFieldLabels(name, pass)
     if (missingFields.isNotEmpty()) {
       return AdminCredentialCheckResult.Rejected(
-        sinhalaMessage = "❌ Admin Bar විවෘත කිරීමට සියලුම ක්ෂේත්‍ර 3ම පුරවන්න. අඩු ක්ෂේත්‍ර: ${missingFields.joinToString(", ")}",
+        sinhalaMessage = "❌ Admin Bar විවෘත කිරීමට ක්ෂේත්‍ර 2ම පුරවන්න. අඩු ක්ෂේත්‍ර: ${missingFields.joinToString(", ")}",
         countsAsFailedAttempt = false
       )
     }
 
-    val cleanPhoneOrEmail = phoneOrEmail!!.trim()
-    if (!isValidBarUnlockCredentials(idNumber, cleanPhoneOrEmail, pass, customMasterPassword)) {
+    if (!isValidBarUnlockCredentials(name, pass)) {
       return AdminCredentialCheckResult.Rejected(
-        sinhalaMessage = "❌ ඇතුළත් කළ Admin Bar හැඳුනුම්පත් අංකය (ID Number), දුරකථන අංකය හෝ මුරපදය වැරදියි! Admin Bar අගුළුලාම පවතී.",
+        sinhalaMessage = "❌ ඇතුළත් කළ නම (Name) හෝ මුරපදය (Password) වැරදියි! Admin Bar අගුළුලාම පවතී.",
         countsAsFailedAttempt = true
       )
     }
 
-    return AdminCredentialCheckResult.Verified(normalizeAdminIdentifier(cleanPhoneOrEmail))
+    val resolvedIdentifier = activeAdminIdentifier.trim().ifBlank { PRIMARY_ADMIN_PHONE }
+    return AdminCredentialCheckResult.Verified(normalizeAdminIdentifier(resolvedIdentifier))
   }
 
   private fun collectMissingFieldLabels(
@@ -490,13 +484,11 @@ object AdminSessionManager {
   }
 
   private fun collectMissingBarUnlockFieldLabels(
-    idNumber: String?,
-    phoneOrEmail: String?,
+    name: String?,
     pass: String?
   ): List<String> {
     val missing = mutableListOf<String>()
-    if (idNumber.isNullOrBlank()) missing.add("හැඳුනුම්පත් අංකය (ID Number)")
-    if (phoneOrEmail.isNullOrBlank()) missing.add("දුරකථන අංකය (Phone Number)")
+    if (name.isNullOrBlank()) missing.add("නම (Name)")
     if (pass.isNullOrBlank()) missing.add("මුරපදය (Password)")
     return missing
   }
