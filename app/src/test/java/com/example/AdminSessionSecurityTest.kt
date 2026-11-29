@@ -65,6 +65,7 @@ class AdminSessionSecurityTest {
     trackingBacking = mutableMapOf()
     authPrefs = InMemorySharedPreferences(authBacking)
     trackingPrefs = InMemorySharedPreferences(trackingBacking)
+    AdminSessionManager.resetRegistryCacheForTesting()
     AppSecurityManager.resetFailedLogins("admin_tab_login")
     AppSecurityManager.resetFailedLogins("admin_bar_step2")
   }
@@ -121,28 +122,43 @@ class AdminSessionSecurityTest {
   }
 
   @Test
-  fun adminBarUnlock_neverAllowsBlankPhoneBypassAndRequiresAllFourFields() {
-    // Previously phoneOrEmail.isNullOrBlank() bypassed phone validation — must now strictly fail!
+  fun adminBarUnlock_requiresIdNumberPhoneNumberAndPasswordWithoutBypass() {
+    // Missing phone number rejected immediately
     assertFalse(
-      isValidAdminBarUnlockCredentials("", "I Love you", "200214203683", "Umma")
+      isValidAdminBarUnlockCredentials("200214203683", "", "Umma")
     )
     assertFalse(
-      isValidAdminBarUnlockCredentials(null, "akilaprabhath", "200214203683", "A20020521PD")
+      isValidAdminBarUnlockCredentials("200214203683", null, "A20020521PD")
     )
     assertTrue(
-      AdminSessionManager.verifyAdminBarUnlockCredentials("", "I Love you", "200214203683", "Umma") is AdminCredentialCheckResult.Rejected
+      AdminSessionManager.verifyAdminBarUnlockCredentials("200214203683", "", "Umma") is AdminCredentialCheckResult.Rejected
     )
 
-    // Wrong password rejected
+    // Missing ID Number or Password rejected immediately
     assertTrue(
-      AdminSessionManager.verifyAdminBarUnlockCredentials("0772843861", "I Love you", "200214203683", "wrong") is AdminCredentialCheckResult.Rejected
+      AdminSessionManager.verifyAdminBarUnlockCredentials("", "0772843861", "Umma") is AdminCredentialCheckResult.Rejected
+    )
+    assertTrue(
+      AdminSessionManager.verifyAdminBarUnlockCredentials("200214203683", "0772843861", "") is AdminCredentialCheckResult.Rejected
     )
 
-    // All 4 fields valid passes for both Step 2 unlock aliases and full admin credentials
-    val unlockPass1 = AdminSessionManager.verifyAdminBarUnlockCredentials("0772843861", "I Love you", "200214203683", "Umma")
+    // Wrong ID Number, unauthorized Phone Number, or wrong Password rejected
+    assertTrue(
+      AdminSessionManager.verifyAdminBarUnlockCredentials("200214203684", "0772843861", "Umma") is AdminCredentialCheckResult.Rejected
+    )
+    assertTrue(
+      AdminSessionManager.verifyAdminBarUnlockCredentials("200214203683", "0779999999", "Umma") is AdminCredentialCheckResult.Rejected
+    )
+    assertTrue(
+      AdminSessionManager.verifyAdminBarUnlockCredentials("200214203683", "0772843861", "wrong") is AdminCredentialCheckResult.Rejected
+    )
+
+    // All 3 fields valid passes for both Admin Bar password and master password
+    val unlockPass1 = AdminSessionManager.verifyAdminBarUnlockCredentials("200214203683", "0772843861", "Umma")
     assertTrue(unlockPass1 is AdminCredentialCheckResult.Verified)
+    assertEquals("0772843861", (unlockPass1 as AdminCredentialCheckResult.Verified).normalizedIdentifier)
 
-    val unlockPass2 = AdminSessionManager.verifyAdminBarUnlockCredentials("+94717136085", "akilaprabhath", "200214203683", "A20020521PD")
+    val unlockPass2 = AdminSessionManager.verifyAdminBarUnlockCredentials("200214203683", "+94717136085", "A20020521PD")
     assertTrue(unlockPass2 is AdminCredentialCheckResult.Verified)
     assertEquals("0717136085", (unlockPass2 as AdminCredentialCheckResult.Verified).normalizedIdentifier)
   }
@@ -167,32 +183,47 @@ class AdminSessionSecurityTest {
     assertFalse(AdminSessionManager.hasValidPersistedSession(authPrefs))
 
     // Unauthorized identifier cannot save an admin session
-    assertNull(AdminSessionManager.saveVerifiedAdminSession(authPrefs, "0771234567"))
+    assertNull(AdminSessionManager.saveVerifiedAdminSession(authPrefs, "0771234567", deviceId = "HW_DEVICE_01"))
 
-    // Save verified session after 100% verification
-    val saved = AdminSessionManager.saveVerifiedAdminSession(authPrefs, "0772843861", verifiedAtMs = 1_700_000_000_000L)
+    // Save verified device-bound session after 100% verification
+    val saved = AdminSessionManager.saveVerifiedAdminSession(
+      prefs = authPrefs,
+      identifier = "0772843861",
+      verifiedAtMs = 1_700_000_000_000L,
+      deviceId = "HW_DEVICE_01"
+    )
     assertNotNull(saved)
     assertEquals("0772843861", saved!!.identifier)
+    assertEquals("HW_DEVICE_01", saved.deviceId)
 
-    // Simulate app restart/reload by opening fresh SharedPreferences wrapper over same backing store
+    // Simulate phone turn-off/restart by opening fresh SharedPreferences wrapper over same backing store
     val restartedPrefs = InMemorySharedPreferences(authBacking)
-    val restored = AdminSessionManager.restoreVerifiedAdminSession(restartedPrefs)
+    val restored = AdminSessionManager.restoreVerifiedAdminSession(restartedPrefs, expectedDeviceId = "HW_DEVICE_01")
     assertNotNull(restored)
     assertEquals("0772843861", restored!!.identifier)
     assertEquals(1_700_000_000_000L, restored.verifiedAtMs)
-    assertTrue(AdminSessionManager.hasValidPersistedSession(restartedPrefs))
+    assertEquals("HW_DEVICE_01", restored.deviceId)
+    assertTrue(AdminSessionManager.hasValidPersistedSession(restartedPrefs, expectedDeviceId = "HW_DEVICE_01"))
+
+    // Mismatched device identifier is rejected immediately
+    assertNull(AdminSessionManager.restoreVerifiedAdminSession(restartedPrefs, expectedDeviceId = "HW_OTHER_PHONE"))
 
     // Tampering with identifier invalidates signature immediately
     restartedPrefs.edit().putString("admin_verified_identifier", "0717136085").commit()
-    assertNull(AdminSessionManager.restoreVerifiedAdminSession(restartedPrefs))
+    assertNull(AdminSessionManager.restoreVerifiedAdminSession(restartedPrefs, expectedDeviceId = "HW_DEVICE_01"))
 
-    // Restore authentic identifier, then perform explicit Admin Logout
-    AdminSessionManager.saveVerifiedAdminSession(restartedPrefs, "0772843861", verifiedAtMs = 1_700_000_000_000L)
-    assertTrue(AdminSessionManager.hasValidPersistedSession(restartedPrefs))
+    // Restore authentic session, then perform explicit Admin Logout
+    AdminSessionManager.saveVerifiedAdminSession(
+      prefs = restartedPrefs,
+      identifier = "0772843861",
+      verifiedAtMs = 1_700_000_000_000L,
+      deviceId = "HW_DEVICE_01"
+    )
+    assertTrue(AdminSessionManager.hasValidPersistedSession(restartedPrefs, expectedDeviceId = "HW_DEVICE_01"))
 
     AdminSessionManager.clearAdminSession(restartedPrefs)
-    assertFalse(AdminSessionManager.hasValidPersistedSession(restartedPrefs))
-    assertNull(AdminSessionManager.restoreVerifiedAdminSession(restartedPrefs))
+    assertFalse(AdminSessionManager.hasValidPersistedSession(restartedPrefs, expectedDeviceId = "HW_DEVICE_01"))
+    assertNull(AdminSessionManager.restoreVerifiedAdminSession(restartedPrefs, expectedDeviceId = "HW_DEVICE_01"))
     assertNull(restartedPrefs.getString("logged_in_user_phone", null))
 
     // Student progress and student device prefs remain 100% untouched
@@ -218,5 +249,81 @@ class AdminSessionSecurityTest {
 
     // After 60s expires, lockout automatically clears
     assertFalse(AdminSessionManager.isLockedOut(restartedPrefs, lockKey, nowMs = t0 + 65_000L))
+  }
+
+  @Test
+  fun primarySuperAdmins_arePermanentlyProtectedAndCannotBeRemoved() {
+    assertTrue(AdminSessionManager.isPrimarySuperAdmin("0772843861"))
+    assertTrue(AdminSessionManager.isPrimarySuperAdmin("+94772843861"))
+    assertTrue(AdminSessionManager.isPrimarySuperAdmin("prabathakila450@gmail.com"))
+    assertTrue(AdminSessionManager.isPrimarySuperAdmin("PRABATHAKILA450@GMAIL.COM"))
+    assertFalse(AdminSessionManager.isPrimarySuperAdmin("0717136085"))
+    assertFalse(AdminSessionManager.isPrimarySuperAdmin("0771234567"))
+
+    val members = AdminSessionManager.getAdminMembers(authPrefs)
+    assertTrue(members.any { it.identifier == "0772843861" && it.isPrimarySuperAdmin })
+    assertTrue(members.any { it.identifier == "prabathakila450@gmail.com" && it.isPrimarySuperAdmin })
+    assertTrue(members.any { it.identifier == "0717136085" && !it.isPrimarySuperAdmin })
+
+    // Even a Primary Admin cannot remove or demote either Primary/Super Admin
+    val removePrimaryPhone = AdminSessionManager.removeAdminMember(
+      prefs = authPrefs,
+      actorIdentifier = "prabathakila450@gmail.com",
+      targetIdentifier = "0772843861"
+    )
+    assertTrue(removePrimaryPhone is AdminRemovalResult.Rejected)
+
+    val removePrimaryEmail = AdminSessionManager.removeAdminMember(
+      prefs = authPrefs,
+      actorIdentifier = "0772843861",
+      targetIdentifier = "prabathakila450@gmail.com"
+    )
+    assertTrue(removePrimaryEmail is AdminRemovalResult.Rejected)
+
+    assertTrue(AdminSessionManager.isAuthorizedAdminPhoneOrEmail(authPrefs, "0772843861"))
+    assertTrue(AdminSessionManager.isAuthorizedAdminPhoneOrEmail(authPrefs, "prabathakila450@gmail.com"))
+  }
+
+  @Test
+  fun nonPrimaryAdmin_cannotRemoveOtherAdmins_whilePrimaryAdminCanRemoveAndPersistAcrossRestart() {
+    // Add an extra non-primary admin
+    AdminSessionManager.addAdminMember(authPrefs, "සහය ඇඩ්මින්", "0775551234")
+    assertTrue(AdminSessionManager.isAuthorizedAdminPhoneOrEmail(authPrefs, "0775551234"))
+
+    // Non-primary admin ("0717136085") cannot remove "0775551234" or anyone else
+    val nonPrimaryAttempt = AdminSessionManager.removeAdminMember(
+      prefs = authPrefs,
+      actorIdentifier = "0717136085",
+      targetIdentifier = "0775551234"
+    )
+    assertTrue(nonPrimaryAttempt is AdminRemovalResult.Rejected)
+    assertTrue(AdminSessionManager.isAuthorizedAdminPhoneOrEmail(authPrefs, "0775551234"))
+
+    // Primary Admin ("0772843861") removes extra admin "0775551234" and default secondary "0717136085"
+    val removeExtra = AdminSessionManager.removeAdminMember(
+      prefs = authPrefs,
+      actorIdentifier = "0772843861",
+      targetIdentifier = "0775551234"
+    )
+    assertTrue(removeExtra is AdminRemovalResult.Removed)
+    assertFalse(AdminSessionManager.isAuthorizedAdminPhoneOrEmail(authPrefs, "0775551234"))
+
+    val removeSecondary = AdminSessionManager.removeAdminMember(
+      prefs = authPrefs,
+      actorIdentifier = "prabathakila450@gmail.com",
+      targetIdentifier = "0717136085"
+    )
+    assertTrue(removeSecondary is AdminRemovalResult.Removed)
+
+    // Simulated restart: fresh SharedPreferences + cleared memory cache
+    AdminSessionManager.resetRegistryCacheForTesting()
+    val restartedPrefs = InMemorySharedPreferences(authBacking)
+    val membersAfterRestart = AdminSessionManager.getAdminMembers(restartedPrefs)
+    assertEquals(2, membersAfterRestart.size)
+    assertTrue(membersAfterRestart.all { it.isPrimarySuperAdmin })
+    assertFalse(AdminSessionManager.isAuthorizedAdminPhoneOrEmail(restartedPrefs, "0717136085"))
+    assertFalse(AdminSessionManager.isAuthorizedAdminPhoneOrEmail(restartedPrefs, "0775551234"))
+    assertTrue(AdminSessionManager.isAuthorizedAdminPhoneOrEmail(restartedPrefs, "0772843861"))
+    assertTrue(AdminSessionManager.isAuthorizedAdminPhoneOrEmail(restartedPrefs, "prabathakila450@gmail.com"))
   }
 }

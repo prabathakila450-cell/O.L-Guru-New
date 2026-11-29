@@ -45,6 +45,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -473,23 +474,12 @@ fun isValidAdminStep2Credentials(
 }
 
 fun isValidAdminBarUnlockCredentials(
-  username: String?,
-  nic: String?,
-  pass: String?,
-  customMasterPassword: String? = null
-): Boolean {
-  return AdminSessionManager.isValidBarUnlockStep2Credentials(username, nic, pass, customMasterPassword)
-}
-
-fun isValidAdminBarUnlockCredentials(
+  idNumber: String?,
   phoneOrEmail: String?,
-  username: String?,
-  nic: String?,
   pass: String?,
   customMasterPassword: String? = null
 ): Boolean {
-  if (phoneOrEmail.isNullOrBlank() || !isAuthorizedAdminUser(phoneOrEmail)) return false
-  return isValidAdminBarUnlockCredentials(username, nic, pass, customMasterPassword)
+  return AdminSessionManager.isValidBarUnlockCredentials(idNumber, phoneOrEmail, pass, customMasterPassword)
 }
 
 fun saveAdminMasterPassword(context: Context, pass: String) {
@@ -903,15 +893,24 @@ fun StudentPortalApp() {
 
   // User Authentication & Admin Approval State with Local Persistence
   val registeredUsers = remember {
+    AdminSessionManager.initializeAdminRegistry(context)
     val saved = loadUsersFromPreferences(context)
     val list = mutableStateListOf<UserAccount>()
-    val defaultAdminUsers = listOf(
-      UserAccount("1", "අකිල ප්‍රභාත් දිසානායක (Admin)", "0772843861", "A20020521PD", isApproved = true, paymentStatus = "Approved", requestedGradePackage = "10 සහ 11 ශ්‍රේණි (Grade 10 & 11 O/L)", approvedGrades = listOf("10", "11", "10 ශ්‍රේණිය", "11 ශ්‍රේණිය")),
-      UserAccount("2", "අකිල ප්‍රභාත් දිසානායක (Admin)", "0717136085", "A20020521PD", isApproved = true, paymentStatus = "Approved", requestedGradePackage = "10 සහ 11 ශ්‍රේණි (Grade 10 & 11 O/L)", approvedGrades = listOf("10", "11", "10 ශ්‍රේණිය", "11 ශ්‍රේණිය")),
-      UserAccount("3", "අකිල ප්‍රභාත් දිසානායක (Admin)", "prabathakila450@gmail.com", "A20020521PD", isApproved = true, paymentStatus = "Approved", requestedGradePackage = "10 සහ 11 ශ්‍රේණි (Grade 10 & 11 O/L)", approvedGrades = listOf("10", "11", "10 ශ්‍රේණිය", "11 ශ්‍රේණිය"))
-    )
+    val activeAdmins = AdminSessionManager.getAdminMembers(context)
+    val defaultAdminUsers = activeAdmins.mapIndexed { index, member ->
+      UserAccount(
+        id = (index + 1).toString(),
+        fullName = member.displayName,
+        usernameOrPhone = member.identifier,
+        password = getAdminMasterPassword(context),
+        isApproved = true,
+        paymentStatus = "Approved",
+        requestedGradePackage = "10 සහ 11 ශ්‍රේණි (Grade 10 & 11 O/L)",
+        approvedGrades = listOf("10", "11", "10 ශ්‍රේණිය", "11 ශ්‍රේණිය")
+      )
+    }
 
-    // Permanently filter out and prune any mock/fake demo accounts previously saved in local storage
+    // Permanently filter out and prune any mock/fake demo accounts or removed non-primary admin stubs
     val genuineSaved = saved.filter { user ->
       val phone = user.usernameOrPhone.trim().lowercase()
       val name = user.fullName.trim()
@@ -919,16 +918,20 @@ fun StudentPortalApp() {
                        name.contains("කසුන් පෙරේරා") || name.contains("නිරෝෂා කුමාරි") ||
                        name.contains("දිනුක මධුෂාන්") || name.contains("අනුමත ශිෂ්‍ය") ||
                        user.id in listOf("4", "5", "6")
-      !isFakeDemo
+      val isRemovedAdmin = AdminSessionManager.isRemovedDefaultAdmin(context, user.usernameOrPhone) &&
+        (user.fullName.contains("Admin", ignoreCase = true) || user.fullName.contains("ඇඩ්මින්"))
+      !isFakeDemo && !isRemovedAdmin
     }
 
     val merged = genuineSaved.toMutableList()
     // Permanently preserve all previous approvals and payment statuses once granted by the admin.
-    // The previous loop that reset isApproved to false on every launch has been removed to ensure persistent access.
 
-    // Guarantee that all admin accounts exist with full approved privileges
+    // Guarantee that all active admin accounts exist with full approved privileges
     for (admin in defaultAdminUsers) {
-      val existingIndex = merged.indexOfFirst { it.usernameOrPhone.trim().equals(admin.usernameOrPhone.trim(), ignoreCase = true) }
+      val existingIndex = merged.indexOfFirst {
+        AdminSessionManager.normalizeAdminIdentifier(it.usernameOrPhone) ==
+          AdminSessionManager.normalizeAdminIdentifier(admin.usernameOrPhone)
+      }
       if (existingIndex >= 0) {
         val old = merged[existingIndex]
         merged[existingIndex] = old.copy(
@@ -945,6 +948,11 @@ fun StudentPortalApp() {
     saveUsersToPreferencesAsync(context, merged)
     list.addAll(merged)
     list
+  }
+
+  var adminRegistryRevision by remember { mutableStateOf(0) }
+  val activeAdminMembers = remember(adminRegistryRevision, registeredUsers.toList()) {
+    AdminSessionManager.getAdminMembers(context)
   }
 
   val restoredAdminSession = remember { AdminSessionManager.restoreVerifiedAdminSession(context) }
@@ -1469,6 +1477,11 @@ fun StudentPortalApp() {
   }
   var showNotificationCenterDialog by remember { mutableStateOf(false) }
   var showAdminBroadcastComposerDialog by remember { mutableStateOf(false) }
+  LaunchedEffect(isAdminBarUnlocked) {
+    if (!isAdminBarUnlocked) {
+      showAdminBroadcastComposerDialog = false
+    }
+  }
   val unreadNotificationsCount = adminBroadcastMessages.count { !it.isRead }
   val latestUnreadMessage = adminBroadcastMessages.firstOrNull { !it.isRead }
 
@@ -2042,6 +2055,9 @@ fun StudentPortalApp() {
       currentScreen == "GRADE_10_11_MATH_SHORT_NOTES" -> {
         currentScreen = if (selectedSubjectItem != null) "CONTENT" else "HOME"
         selectedTabNav = 0
+      }
+      isAdminBarUnlocked -> {
+        lockAdminBarAndPanels()
       }
       else -> {
         (context as? android.app.Activity)?.finish()
@@ -2801,9 +2817,37 @@ fun StudentPortalApp() {
               )
               Spacer(modifier = Modifier.height(6.dp))
             } else {
-              // Strict Security: Admin Bar is ALWAYS locked by default until full 4-field verification passes
+              // Strict Security: Admin Bar is ALWAYS locked by default until full verification passes
+              val currentActorIdentifier = loggedInUser?.usernameOrPhone?.takeIf { it.isNotBlank() }
+                ?: AdminSessionManager.restoreVerifiedAdminSession(context)?.identifier.orEmpty()
               AdminBarLockedSecurityBanner(
-                adminIdentifier = loggedInUser?.usernameOrPhone ?: "",
+                adminIdentifier = currentActorIdentifier,
+                adminMembers = activeAdminMembers,
+                onRemoveAdmin = { target ->
+                  when (
+                    val res = AdminSessionManager.removeAdminMember(
+                      context = context,
+                      actorIdentifier = currentActorIdentifier,
+                      targetIdentifier = target.identifier
+                    )
+                  ) {
+                    is AdminRemovalResult.Removed -> {
+                      registeredUsers.removeAll {
+                        AdminSessionManager.normalizeAdminIdentifier(it.usernameOrPhone) == res.removedIdentifier
+                      }
+                      saveUsersToPreferences(context, registeredUsers.toList())
+                      adminRegistryRevision += 1
+                      Toast.makeText(
+                        context,
+                        "✅ ${target.displayName} (${res.removedIdentifier}) ඇඩ්මින් ලැයිස්තුවෙන් ඉවත් කරන ලදී.",
+                        Toast.LENGTH_SHORT
+                      ).show()
+                    }
+                    is AdminRemovalResult.Rejected -> {
+                      Toast.makeText(context, res.sinhalaMessage, Toast.LENGTH_LONG).show()
+                    }
+                  }
+                },
                 onUnlockClick = {
                   showAdminBarUnlockDialog = true
                 },
@@ -6268,6 +6312,28 @@ fun AdminControlBannerBar(
               )
             }
           }
+
+          if (onLockBar != null) {
+            Surface(
+              onClick = onLockBar,
+              shape = RoundedCornerShape(8.dp),
+              color = Color(0xFF334155),
+              border = BorderStroke(1.dp, Color(0xFF64748B)),
+              modifier = Modifier.testTag("admin_bar_close_button")
+            ) {
+              Box(
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center
+              ) {
+                Icon(
+                  imageVector = Icons.Default.Close,
+                  contentDescription = "Close and Lock Admin Bar",
+                  tint = Color.White,
+                  modifier = Modifier.size(13.dp)
+                )
+              }
+            }
+          }
         }
       }
 
@@ -6498,14 +6564,23 @@ fun AdminControlBannerBar(
 
 /**
  * Security Banner shown to verified Admin when Admin Bar is locked (default on load/restart/return).
+ * Includes a dedicated compact sub-section displaying added Admins with protected Super Admins
+ * and Primary-Admin-only confirmation-gated removal for secondary admins.
  */
 @Composable
 fun AdminBarLockedSecurityBanner(
   adminIdentifier: String,
+  adminMembers: List<AdminMemberRecord> = emptyList(),
+  onRemoveAdmin: ((AdminMemberRecord) -> Unit)? = null,
   onUnlockClick: () -> Unit,
   onLogoutClick: (() -> Unit)? = null,
   modifier: Modifier = Modifier
 ) {
+  val isCurrentUserPrimaryAdmin = remember(adminIdentifier) {
+    AdminSessionManager.isPrimarySuperAdmin(adminIdentifier)
+  }
+  var adminPendingRemoval by remember { mutableStateOf<AdminMemberRecord?>(null) }
+
   Card(
     shape = RoundedCornerShape(14.dp),
     colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
@@ -6516,110 +6591,292 @@ fun AdminBarLockedSecurityBanner(
       .padding(horizontal = 16.dp, vertical = 4.dp)
       .testTag("admin_bar_locked_banner")
   ) {
-    Row(
+    Column(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween
+        .padding(12.dp)
     ) {
       Row(
-        modifier = Modifier.weight(1f),
-        verticalAlignment = Alignment.CenterVertically
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
       ) {
-        Surface(
-          shape = CircleShape,
-          color = Color(0xFFB45309),
-          modifier = Modifier.size(36.dp)
+        Row(
+          modifier = Modifier.weight(1f),
+          verticalAlignment = Alignment.CenterVertically
         ) {
-          Box(contentAlignment = Alignment.Center) {
-            Icon(
-              imageVector = Icons.Default.Lock,
-              contentDescription = "Admin Bar Locked",
-              tint = Color.White,
-              modifier = Modifier.size(18.dp)
-            )
-          }
-        }
-        Spacer(modifier = Modifier.width(10.dp))
-        Column {
-          Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-              text = "🔒 Admin Bar අගුළුලා ඇත",
-              fontWeight = FontWeight.Bold,
-              fontSize = 12.5.sp,
-              color = Color.White
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Surface(
-              shape = RoundedCornerShape(4.dp),
-              color = Color(0xFF1E293B)
-            ) {
-              Text(
-                text = "Locked",
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFFFBBF24),
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+          Surface(
+            shape = CircleShape,
+            color = Color(0xFFB45309),
+            modifier = Modifier.size(36.dp)
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = Icons.Default.Lock,
+                contentDescription = "Admin Bar Locked",
+                tint = Color.White,
+                modifier = Modifier.size(18.dp)
               )
             }
           }
-          Spacer(modifier = Modifier.height(2.dp))
-          Text(
-            text = "පරිපාලන තීරුව විවෘත කිරීමට ඇඩ්මින් විස්තර සහ මුරපදය ඇතුළත් කරන්න",
-            fontSize = 10.5.sp,
-            color = Color(0xFFCBD5E1),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-          )
+          Spacer(modifier = Modifier.width(10.dp))
+          Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Text(
+                text = "🔒 Admin Bar අගුළුලා ඇත",
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.5.sp,
+                color = Color.White
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Surface(
+                shape = RoundedCornerShape(4.dp),
+                color = Color(0xFF1E293B)
+              ) {
+                Text(
+                  text = "Locked",
+                  fontSize = 9.sp,
+                  fontWeight = FontWeight.Bold,
+                  color = Color(0xFFFBBF24),
+                  modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                )
+              }
+            }
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+              text = "පරිපාලන තීරුව විවෘත කිරීමට ඇඩ්මින් විස්තර සහ මුරපදය ඇතුළත් කරන්න",
+              fontSize = 10.5.sp,
+              color = Color(0xFFCBD5E1),
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
+        }
+
+        Spacer(modifier = Modifier.width(8.dp))
+
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+          Button(
+            onClick = onUnlockClick,
+            shape = RoundedCornerShape(8.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.testTag("unlock_admin_bar_button")
+          ) {
+            Icon(
+              imageVector = Icons.Default.LockOpen,
+              contentDescription = "Unlock",
+              tint = Color.White,
+              modifier = Modifier.size(14.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+              text = "Unlock",
+              fontSize = 11.sp,
+              fontWeight = FontWeight.Bold,
+              color = Color.White
+            )
+          }
+
+          if (onLogoutClick != null) {
+            Surface(
+              onClick = onLogoutClick,
+              shape = RoundedCornerShape(8.dp),
+              color = Color(0xFF1E293B),
+              border = BorderStroke(1.dp, Color(0xFFEF4444)),
+              modifier = Modifier.testTag("admin_locked_bar_logout_button")
+            ) {
+              Box(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+              ) {
+                Icon(
+                  imageVector = Icons.Default.ExitToApp,
+                  contentDescription = "ඇඩ්මින් Logout",
+                  tint = Color(0xFFFCA5A5),
+                  modifier = Modifier.size(16.dp)
+                )
+              }
+            }
+          }
         }
       }
 
-      Spacer(modifier = Modifier.width(8.dp))
+      if (adminMembers.isNotEmpty()) {
+        Spacer(modifier = Modifier.height(10.dp))
+        HorizontalDivider(color = Color(0xFF1E293B))
+        Spacer(modifier = Modifier.height(8.dp))
 
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-      ) {
-        Button(
-          onClick = onUnlockClick,
-          shape = RoundedCornerShape(8.dp),
-          colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
-          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-          modifier = Modifier.testTag("unlock_admin_bar_button")
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = Color(0xFF1E293B),
+          border = BorderStroke(1.dp, Color(0xFF334155)),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("locked_admin_bar_admins_subsection")
         ) {
-          Icon(
-            imageVector = Icons.Default.LockOpen,
-            contentDescription = "Unlock",
-            tint = Color.White,
-            modifier = Modifier.size(14.dp)
-          )
-          Spacer(modifier = Modifier.width(4.dp))
-          Text(
-            text = "Unlock",
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color.White
-          )
-        }
-
-        if (onLogoutClick != null) {
-          Surface(
-            onClick = onLogoutClick,
-            shape = RoundedCornerShape(8.dp),
-            color = Color(0xFF1E293B),
-            border = BorderStroke(1.dp, Color(0xFFEF4444)),
-            modifier = Modifier.testTag("admin_locked_bar_logout_button")
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
           ) {
-            Box(
-              modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-              contentAlignment = Alignment.Center
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween
             ) {
-              Icon(
-                imageVector = Icons.Default.ExitToApp,
-                contentDescription = "ඇඩ්මින් Logout",
-                tint = Color(0xFFFCA5A5),
-                modifier = Modifier.size(16.dp)
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                  imageVector = Icons.Default.AdminPanelSettings,
+                  contentDescription = "Added Admins",
+                  tint = Color(0xFFFBBF24),
+                  modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                  text = "එක් කළ ඇඩ්මින්වරු (${adminMembers.size})",
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.Bold,
+                  color = Color.White
+                )
+              }
+              Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = if (isCurrentUserPrimaryAdmin) Color(0xFF78350F) else Color(0xFF334155)
+              ) {
+                Text(
+                  text = if (isCurrentUserPrimaryAdmin) "👑 ප්‍රධාන ඇඩ්මින්" else "ඇඩ්මින්",
+                  fontSize = 9.sp,
+                  fontWeight = FontWeight.Bold,
+                  color = if (isCurrentUserPrimaryAdmin) Color(0xFFFDE68A) else Color(0xFFCBD5E1),
+                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+              }
+            }
+
+            adminMembers.forEach { member ->
+              val isProtectedPrimary = member.isPrimarySuperAdmin || AdminSessionManager.isPrimarySuperAdmin(member.identifier)
+              Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = Color(0xFF0F172A),
+                border = BorderStroke(
+                  1.dp,
+                  if (isProtectedPrimary) Color(0xFFF59E0B).copy(alpha = 0.45f) else Color(0xFF334155)
+                ),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("locked_admin_member_row_${member.identifier}")
+              ) {
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                  Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
+                  ) {
+                    Icon(
+                      imageVector = if (isProtectedPrimary) Icons.Default.Security else Icons.Default.Person,
+                      contentDescription = if (isProtectedPrimary) "Super Admin" else "Admin",
+                      tint = if (isProtectedPrimary) Color(0xFFFBBF24) else Color(0xFF93C5FD),
+                      modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text(
+                        text = member.displayName,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                      )
+                      Text(
+                        text = member.identifier,
+                        fontSize = 9.5.sp,
+                        color = Color(0xFF94A3B8),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                      )
+                    }
+                  }
+
+                  Spacer(modifier = Modifier.width(6.dp))
+
+                  if (isProtectedPrimary) {
+                    Surface(
+                      shape = RoundedCornerShape(6.dp),
+                      color = Color(0xFF451A03),
+                      border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.6f)),
+                      modifier = Modifier.testTag("primary_admin_protected_badge_${member.identifier}")
+                    ) {
+                      Text(
+                        text = "🛡️ Super Admin",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFFDE68A),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                      )
+                    }
+                  } else if (isCurrentUserPrimaryAdmin && onRemoveAdmin != null) {
+                    Surface(
+                      onClick = { adminPendingRemoval = member },
+                      shape = RoundedCornerShape(6.dp),
+                      color = Color(0xFF7F1D1D),
+                      border = BorderStroke(1.dp, Color(0xFFEF4444)),
+                      modifier = Modifier.testTag("remove_admin_button_${member.identifier}")
+                    ) {
+                      Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                      ) {
+                        Icon(
+                          imageVector = Icons.Default.Delete,
+                          contentDescription = "ඉවත් කරන්න",
+                          tint = Color(0xFFFCA5A5),
+                          modifier = Modifier.size(12.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                          text = "ඉවත් කරන්න",
+                          fontSize = 9.5.sp,
+                          fontWeight = FontWeight.Bold,
+                          color = Color(0xFFFEE2E2)
+                        )
+                      }
+                    }
+                  } else {
+                    Surface(
+                      shape = RoundedCornerShape(6.dp),
+                      color = Color(0xFF1E293B),
+                      border = BorderStroke(1.dp, Color(0xFF475569)),
+                      modifier = Modifier.testTag("non_primary_admin_badge_${member.identifier}")
+                    ) {
+                      Text(
+                        text = "ඇඩ්මින්",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFCBD5E1),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                      )
+                    }
+                  }
+                }
+              }
+            }
+
+            if (!isCurrentUserPrimaryAdmin) {
+              Text(
+                text = "* වෙනත් ඇඩ්මින්වරුන් ඉවත් කළ හැක්කේ ප්‍රධාන ඇඩ්මින්ට (Super Admin) පමණි.",
+                fontSize = 9.sp,
+                color = Color(0xFF94A3B8)
               )
             }
           }
@@ -6627,10 +6884,64 @@ fun AdminBarLockedSecurityBanner(
       }
     }
   }
+
+  adminPendingRemoval?.let { target ->
+    AlertDialog(
+      onDismissRequest = { adminPendingRemoval = null },
+      icon = {
+        Icon(
+          imageVector = Icons.Default.Warning,
+          contentDescription = "Confirm Remove Admin",
+          tint = Color(0xFFDC2626),
+          modifier = Modifier.size(28.dp)
+        )
+      },
+      title = {
+        Text(
+          text = "⚠️ ඇඩ්මින් ඉවත් කිරීමට ස්ථීරද?",
+          fontWeight = FontWeight.Bold,
+          fontSize = 15.sp,
+          color = Color(0xFF0F172A),
+          modifier = Modifier.testTag("confirm_remove_admin_dialog")
+        )
+      },
+      text = {
+        Text(
+          text = "${target.displayName} (${target.identifier}) ඇඩ්මින් ලැයිස්තුවෙන් ඉවත් කිරීමට ඔබට ස්ථීරද?",
+          fontSize = 13.sp,
+          color = Color(0xFF334155)
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            val confirmedTarget = target
+            adminPendingRemoval = null
+            onRemoveAdmin?.invoke(confirmedTarget)
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+          shape = RoundedCornerShape(8.dp),
+          modifier = Modifier.testTag("confirm_remove_admin_button")
+        ) {
+          Text("ඔව්, ඉවත් කරන්න", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        }
+      },
+      dismissButton = {
+        OutlinedButton(
+          onClick = { adminPendingRemoval = null },
+          shape = RoundedCornerShape(8.dp),
+          modifier = Modifier.testTag("cancel_remove_admin_button")
+        ) {
+          Text("නැත (අවලංගු කරන්න)", fontSize = 12.sp)
+        }
+      },
+      properties = DialogProperties(securePolicy = AppSecurityManager.getSecureFlagPolicy())
+    )
+  }
 }
 
 /**
- * Strict 4-field Unlock Dialog for Admin Bar & Administrative Operations.
+ * Strict 3-field Unlock Dialog for Admin Bar (ID Number, Phone Number, Password).
  * Starts completely blank with zero pre-filled credentials and clears memory on exit.
  */
 @Composable
@@ -6640,17 +6951,15 @@ fun AdminBarUnlockDialog(
   onUnlockSuccess: () -> Unit
 ) {
   val context = LocalContext.current
+  var idNumberInput by remember { mutableStateOf("") }
   var phoneInput by remember { mutableStateOf("") }
-  var usernameInput by remember { mutableStateOf("") }
-  var nicInput by remember { mutableStateOf("") }
   var passwordInput by remember { mutableStateOf("") }
   var passwordVisible by remember { mutableStateOf(false) }
   var errorMessage by remember { mutableStateOf<String?>(null) }
 
   fun clearInputsAndClose(afterClear: () -> Unit) {
+    idNumberInput = ""
     phoneInput = ""
-    usernameInput = ""
-    nicInput = ""
     passwordInput = ""
     passwordVisible = false
     errorMessage = null
@@ -6669,7 +6978,7 @@ fun AdminBarUnlockDialog(
         )
         Spacer(modifier = Modifier.width(8.dp))
         Text(
-          text = "ඇඩ්මින් බාර් එක විවෘත කිරීම (Step 2)",
+          text = "ඇඩ්මින් බාර් එක විවෘත කිරීම (Unlock)",
           fontWeight = FontWeight.Bold,
           fontSize = 15.sp
         )
@@ -6678,18 +6987,47 @@ fun AdminBarUnlockDialog(
     text = {
       Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
         Text(
-          text = "බලයලත් ඇඩ්මින් ගිණුම් සත්‍යාපනය",
+          text = "බලයලත් ඇඩ්මින් බාර් සත්‍යාපනය",
           fontSize = 12.sp,
           fontWeight = FontWeight.SemiBold,
           color = Color(0xFF1E3A8A)
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-          text = "ඇඩ්මින් බාර් එක සහ පරිපාලන කටයුතු වෙත ප්‍රවේශ වීමට කරුණාකර සියලුම ඇඩ්මින් සත්‍යාපන ක්ෂේත්‍ර 4ම නිවැරදිව ඇතුළත් කරන්න.",
+          text = "Admin Bar විවෘත කිරීමට හැඳුනුම්පත් අංකය (ID Number), දුරකථන අංකය (Phone Number), සහ මුරපදය (Password) නිවැරදිව ඇතුළත් කරන්න.",
           fontSize = 11.5.sp,
           color = NeutralMedium
         )
         Spacer(modifier = Modifier.height(14.dp))
+
+        androidx.compose.material3.OutlinedTextField(
+          value = idNumberInput,
+          onValueChange = {
+            idNumberInput = it
+            errorMessage = null
+          },
+          label = { Text("හැඳුනුම්පත් අංකය (Admin Bar ID Number / NIC)") },
+          placeholder = { Text("ID Number / NIC අංකය ඇතුළත් කරන්න") },
+          leadingIcon = { Icon(Icons.Default.AccountBox, contentDescription = "Admin Bar ID Number") },
+          textStyle = TextStyle(color = Color.Black, fontSize = 14.sp),
+          colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = Color.Black,
+            unfocusedTextColor = Color.Black,
+            focusedLabelColor = Color(0xFF1E3A8A),
+            unfocusedLabelColor = Color(0xFF4B5563),
+            focusedBorderColor = Color(0xFF1E3A8A),
+            unfocusedBorderColor = Color(0xFFD1D5DB),
+            cursorColor = Color.Black,
+            focusedPlaceholderColor = Color.Gray,
+            unfocusedPlaceholderColor = Color.Gray
+          ),
+          singleLine = true,
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("admin_step2_nic_input")
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
 
         androidx.compose.material3.OutlinedTextField(
           value = phoneInput,
@@ -6697,8 +7035,8 @@ fun AdminBarUnlockDialog(
             phoneInput = it
             errorMessage = null
           },
-          label = { Text("පියවර 1: දුරකථන අංකය / Email") },
-          placeholder = { Text("දුරකථන අංකය හෝ Email ඇතුළත් කරන්න") },
+          label = { Text("දුරකථන අංකය (Phone Number)") },
+          placeholder = { Text("දුරකථන අංකය ඇතුළත් කරන්න") },
           leadingIcon = { Icon(Icons.Default.Phone, contentDescription = "Phone") },
           textStyle = TextStyle(color = Color.Black, fontSize = 14.sp),
           colors = OutlinedTextFieldDefaults.colors(
@@ -6721,70 +7059,12 @@ fun AdminBarUnlockDialog(
         Spacer(modifier = Modifier.height(10.dp))
 
         androidx.compose.material3.OutlinedTextField(
-          value = usernameInput,
-          onValueChange = {
-            usernameInput = it
-            errorMessage = null
-          },
-          label = { Text("පියවර 2: පරිශීලක නාමය (Username)") },
-          placeholder = { Text("පරිශීලක නාමය ඇතුළත් කරන්න") },
-          leadingIcon = { Icon(Icons.Default.Person, contentDescription = "Username") },
-          textStyle = TextStyle(color = Color.Black, fontSize = 14.sp),
-          colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = Color.Black,
-            unfocusedTextColor = Color.Black,
-            focusedLabelColor = Color(0xFF1E3A8A),
-            unfocusedLabelColor = Color(0xFF4B5563),
-            focusedBorderColor = Color(0xFF1E3A8A),
-            unfocusedBorderColor = Color(0xFFD1D5DB),
-            cursorColor = Color.Black,
-            focusedPlaceholderColor = Color.Gray,
-            unfocusedPlaceholderColor = Color.Gray
-          ),
-          singleLine = true,
-          modifier = Modifier
-            .fillMaxWidth()
-            .testTag("admin_step2_username_input")
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        androidx.compose.material3.OutlinedTextField(
-          value = nicInput,
-          onValueChange = {
-            nicInput = it
-            errorMessage = null
-          },
-          label = { Text("පියවර 2: ජාතික හැඳුනුම්පත් අංකය (NIC)") },
-          placeholder = { Text("NIC අංකය ඇතුළත් කරන්න") },
-          leadingIcon = { Icon(Icons.Default.AccountBox, contentDescription = "NIC") },
-          textStyle = TextStyle(color = Color.Black, fontSize = 14.sp),
-          colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = Color.Black,
-            unfocusedTextColor = Color.Black,
-            focusedLabelColor = Color(0xFF1E3A8A),
-            unfocusedLabelColor = Color(0xFF4B5563),
-            focusedBorderColor = Color(0xFF1E3A8A),
-            unfocusedBorderColor = Color(0xFFD1D5DB),
-            cursorColor = Color.Black,
-            focusedPlaceholderColor = Color.Gray,
-            unfocusedPlaceholderColor = Color.Gray
-          ),
-          singleLine = true,
-          modifier = Modifier
-            .fillMaxWidth()
-            .testTag("admin_step2_nic_input")
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        androidx.compose.material3.OutlinedTextField(
           value = passwordInput,
           onValueChange = {
             passwordInput = it
             errorMessage = null
           },
-          label = { Text("පියවර 2: මුරපදය (Password)") },
+          label = { Text("මුරපදය (Password)") },
           placeholder = { Text("මුරපදය ඇතුළත් කරන්න") },
           leadingIcon = { Icon(Icons.Default.Lock, contentDescription = "Password") },
           trailingIcon = {
@@ -6842,9 +7122,8 @@ fun AdminBarUnlockDialog(
             return@Button
           }
           val checkResult = AdminSessionManager.verifyAdminBarUnlockCredentials(
+            idNumber = idNumberInput,
             phoneOrEmail = phoneInput,
-            username = usernameInput,
-            nic = nicInput,
             pass = passwordInput,
             customMasterPassword = getAdminMasterPassword(context)
           )
@@ -10209,7 +10488,9 @@ fun LoginAndApprovalDialog(
         CloudAuthManager.normalizePhoneKey(it.usernameOrPhone) == CloudAuthManager.normalizePhoneKey(registeredDevicePhonePref))
     (matchesDevice || matchesPhone) && !it.isApproved && !isAuthorizedAdminUser(it.usernameOrPhone)
   }
-  var selectedTab by remember(initialTab) { mutableStateOf(if (pendingUserForDevice != null || isRenewalMode) 0 else initialTab.coerceIn(0, 1)) }
+  var adminRevealTapCount by remember { mutableStateOf(0) }
+  var isAdminSectionRevealed by remember { mutableStateOf(false) }
+  var selectedTab by remember { mutableStateOf(0) }
 
   // Login Form State
   var loginPhone by remember { mutableStateOf("") }
@@ -10307,8 +10588,21 @@ fun LoginAndApprovalDialog(
     }
   )
 
+  fun handleModalDismiss() {
+    adminRevealTapCount = 0
+    isAdminSectionRevealed = false
+    selectedTab = 0
+    adminPhoneOrEmail = ""
+    adminUsername = ""
+    adminNic = ""
+    adminPasscode = ""
+    showAdminPasscode = false
+    adminLoginError = null
+    onDismiss()
+  }
+
   Dialog(
-    onDismissRequest = onDismiss,
+    onDismissRequest = { handleModalDismiss() },
     properties = DialogProperties(
       decorFitsSystemWindows = false,
       usePlatformDefaultWidth = false,
@@ -10341,7 +10635,7 @@ fun LoginAndApprovalDialog(
             .padding(16.dp),
           horizontalAlignment = Alignment.CenterHorizontally
         ) {
-          // Dialog Close Header
+          // Dialog Close Header (Circular lock icon on the left unlocks Admin section on 5 taps)
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -10351,11 +10645,25 @@ fun LoginAndApprovalDialog(
               verticalAlignment = Alignment.CenterVertically,
               modifier = Modifier.weight(1f)
             ) {
+              val lockIconInteraction = remember { MutableInteractionSource() }
               Box(
                 modifier = Modifier
-                  .size(44.dp)
+                  .size(48.dp)
                   .clip(CircleShape)
-                  .background(BluePrimaryContainer),
+                  .background(BluePrimaryContainer)
+                  .testTag("modal_header_lock_icon")
+                  .clickable(
+                    interactionSource = lockIconInteraction,
+                    indication = null
+                  ) {
+                    if (!isAdminSectionRevealed) {
+                      adminRevealTapCount += 1
+                      if (adminRevealTapCount >= 5) {
+                        isAdminSectionRevealed = true
+                        selectedTab = 1
+                      }
+                    }
+                  },
                 contentAlignment = Alignment.Center
               ) {
                 Icon(
@@ -10381,7 +10689,7 @@ fun LoginAndApprovalDialog(
               }
             }
 
-            IconButton(onClick = onDismiss) {
+            IconButton(onClick = { handleModalDismiss() }) {
               Icon(
                 imageVector = Icons.Default.Close,
                 contentDescription = "Close",
@@ -10392,66 +10700,68 @@ fun LoginAndApprovalDialog(
 
           Spacer(modifier = Modifier.height(16.dp))
 
-        // Tabs Header (Unified Student & Admin Registration)
-        Surface(
-          shape = RoundedCornerShape(12.dp),
-          color = Color(0xFFF1F5F9),
-          modifier = Modifier.fillMaxWidth()
-        ) {
-          TabRow(
-            selectedTabIndex = selectedTab.coerceIn(0, 1),
-            containerColor = Color(0xFFF1F5F9),
-            contentColor = BluePrimary,
-            indicator = {}
+        // Admin section stays completely hidden by default until 5 taps on the header lock icon
+        if (isAdminSectionRevealed) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = Color(0xFFF1F5F9),
+            modifier = Modifier.fillMaxWidth().testTag("auth_modal_tab_row")
           ) {
-            Tab(
-              selected = selectedTab == 0,
-              onClick = { selectedTab = 0 },
-              text = {
-                Surface(
-                  shape = RoundedCornerShape(8.dp),
-                  color = if (selectedTab == 0) Color.White else Color.Transparent,
-                  shadowElevation = if (selectedTab == 0) 1.dp else 0.dp,
-                  modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                ) {
-                  Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 6.dp)) {
-                    Text(
-                      "ලියාපදිංචිය",
-                      fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Medium,
-                      fontSize = 12.sp,
-                      color = if (selectedTab == 0) Color(0xFF137333) else NeutralMedium
-                    )
+            TabRow(
+              selectedTabIndex = selectedTab.coerceIn(0, 1),
+              containerColor = Color(0xFFF1F5F9),
+              contentColor = BluePrimary,
+              indicator = {}
+            ) {
+              Tab(
+                selected = selectedTab == 0,
+                onClick = { selectedTab = 0 },
+                text = {
+                  Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (selectedTab == 0) Color.White else Color.Transparent,
+                    shadowElevation = if (selectedTab == 0) 1.dp else 0.dp,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                  ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 6.dp)) {
+                      Text(
+                        "ලියාපදිංචිය",
+                        fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = 12.sp,
+                        color = if (selectedTab == 0) Color(0xFF137333) else NeutralMedium
+                      )
+                    }
                   }
                 }
-              }
-            )
-            Tab(
-              selected = selectedTab == 1,
-              onClick = { selectedTab = 1 },
-              text = {
-                Surface(
-                  shape = RoundedCornerShape(8.dp),
-                  color = if (selectedTab == 1) Color.White else Color.Transparent,
-                  shadowElevation = if (selectedTab == 1) 1.dp else 0.dp,
-                  modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                ) {
-                  Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 6.dp)) {
-                    Text(
-                      "👑 ඇඩ්මින්",
-                      fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Medium,
-                      fontSize = 12.sp,
-                      color = if (selectedTab == 1) Color(0xFFB45309) else NeutralMedium
-                    )
+              )
+              Tab(
+                selected = selectedTab == 1,
+                onClick = { selectedTab = 1 },
+                text = {
+                  Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (selectedTab == 1) Color.White else Color.Transparent,
+                    shadowElevation = if (selectedTab == 1) 1.dp else 0.dp,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                  ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 6.dp)) {
+                      Text(
+                        "👑 ඇඩ්මින්",
+                        fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = 12.sp,
+                        color = if (selectedTab == 1) Color(0xFFB45309) else NeutralMedium
+                      )
+                    }
                   }
                 }
-              }
-            )
+              )
+            }
           }
+
+          Spacer(modifier = Modifier.height(20.dp))
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
-
-        when (selectedTab) {
+        when (if (isAdminSectionRevealed) selectedTab else 0) {
           0 -> {
             // REGISTER FORM
             if (pendingUserForDevice != null) {
@@ -11519,12 +11829,38 @@ fun LoginAndApprovalDialog(
               }
             } else {
               androidx.compose.material3.OutlinedTextField(
+                value = adminUsername,
+                onValueChange = {
+                  adminUsername = it
+                  adminLoginError = null
+                },
+                label = { Text("නම / පරිශීලක නාමය (Name)") },
+                placeholder = { Text("නම ඇතුළත් කරන්න") },
+                leadingIcon = { Icon(Icons.Default.Person, contentDescription = "Admin Name") },
+                textStyle = TextStyle(color = Color.Black, fontSize = 14.sp),
+                colors = OutlinedTextFieldDefaults.colors(
+                  focusedTextColor = Color.Black,
+                  unfocusedTextColor = Color.Black,
+                  focusedLabelColor = Color(0xFF1E3A8A),
+                  unfocusedLabelColor = Color(0xFF4B5563),
+                  focusedBorderColor = Color(0xFF1E3A8A),
+                  unfocusedBorderColor = Color(0xFFD1D5DB),
+                  cursorColor = Color.Black,
+                  focusedPlaceholderColor = Color.Gray,
+                  unfocusedPlaceholderColor = Color.Gray
+                ),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("admin_login_username_field")
+              )
+              Spacer(modifier = Modifier.height(10.dp))
+
+              androidx.compose.material3.OutlinedTextField(
                 value = adminPhoneOrEmail,
                 onValueChange = {
                   adminPhoneOrEmail = it
                   adminLoginError = null
                 },
-                label = { Text("පියවර 1: දුරකථන අංකය / Email") },
+                label = { Text("දුරකථන අංකය (Phone Number / Email)") },
                 placeholder = { Text("දුරකථන අංකය හෝ Email ඇතුළත් කරන්න") },
                 leadingIcon = { Icon(Icons.Default.Phone, contentDescription = "Admin Phone") },
                 textStyle = TextStyle(color = Color.Black, fontSize = 14.sp),
@@ -11545,40 +11881,14 @@ fun LoginAndApprovalDialog(
               Spacer(modifier = Modifier.height(10.dp))
 
               androidx.compose.material3.OutlinedTextField(
-                value = adminUsername,
-                onValueChange = {
-                  adminUsername = it
-                  adminLoginError = null
-                },
-                label = { Text("පියවර 2: පරිශීලක නාමය (Username)") },
-                placeholder = { Text("පරිශීලක නාමය ඇතුළත් කරන්න") },
-                leadingIcon = { Icon(Icons.Default.Person, contentDescription = "Admin Username") },
-                textStyle = TextStyle(color = Color.Black, fontSize = 14.sp),
-                colors = OutlinedTextFieldDefaults.colors(
-                  focusedTextColor = Color.Black,
-                  unfocusedTextColor = Color.Black,
-                  focusedLabelColor = Color(0xFF1E3A8A),
-                  unfocusedLabelColor = Color(0xFF4B5563),
-                  focusedBorderColor = Color(0xFF1E3A8A),
-                  unfocusedBorderColor = Color(0xFFD1D5DB),
-                  cursorColor = Color.Black,
-                  focusedPlaceholderColor = Color.Gray,
-                  unfocusedPlaceholderColor = Color.Gray
-                ),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("admin_login_username_field")
-              )
-              Spacer(modifier = Modifier.height(10.dp))
-
-              androidx.compose.material3.OutlinedTextField(
                 value = adminNic,
                 onValueChange = {
                   adminNic = it
                   adminLoginError = null
                 },
-                label = { Text("පියවර 2: ජාතික හැඳුනුම්පත් අංකය (NIC)") },
-                placeholder = { Text("NIC අංකය ඇතුළත් කරන්න") },
-                leadingIcon = { Icon(Icons.Default.AccountBox, contentDescription = "Admin NIC") },
+                label = { Text("හැඳුනුම්පත් අංකය (ID Number / NIC)") },
+                placeholder = { Text("ID Number / NIC අංකය ඇතුළත් කරන්න") },
+                leadingIcon = { Icon(Icons.Default.AccountBox, contentDescription = "Admin ID Number") },
                 textStyle = TextStyle(color = Color.Black, fontSize = 14.sp),
                 colors = OutlinedTextFieldDefaults.colors(
                   focusedTextColor = Color.Black,
@@ -11602,7 +11912,7 @@ fun LoginAndApprovalDialog(
                   adminPasscode = it
                   adminLoginError = null
                 },
-                label = { Text("පියවර 2: මුරපදය (Password)") },
+                label = { Text("මුරපදය (Password)") },
                 placeholder = { Text("මුරපදය ඇතුළත් කරන්න") },
                 leadingIcon = { Icon(Icons.Default.Lock, contentDescription = "Admin Password") },
                 trailingIcon = {
