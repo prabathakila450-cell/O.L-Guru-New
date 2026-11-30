@@ -12,73 +12,8 @@ object TimedPastPaperRepository {
     return TimedPastPaperYearProvider.getYearSpecificQuestions(subject, year)
   }
 
-  /**
-   * Interleaving algorithm: Groups questions by topic category and round-robins across different topics
-   * so that no two consecutive questions ever share the same topic category.
-   */
-  private fun interleaveQuestions(
-    rawPool: List<PastPaperQuestion>,
-    targetCount: Int,
-    year: String,
-    subjectTitle: String
-  ): List<PastPaperQuestion> {
-    val grouped = rawPool.groupBy { it.topicCategory }
-    val categories = grouped.keys.toList()
-    val queues = categories.map { grouped[it]!!.toMutableList() }.toMutableList()
-
-    val interleaved = mutableListOf<PastPaperQuestion>()
-    var catIdx = 0
-    var lastCategory = ""
-
-    while (interleaved.size < targetCount) {
-      // Find the next available non-empty queue that doesn't match the lastCategory if possible
-      var found = false
-      for (i in categories.indices) {
-        val checkIdx = (catIdx + i) % categories.size
-        val queue = queues[checkIdx]
-        val catName = categories[checkIdx]
-
-        if (queue.isNotEmpty() && catName != lastCategory) {
-          val q = queue.removeAt(0)
-          interleaved.add(q)
-          lastCategory = catName
-          catIdx = (checkIdx + 1) % categories.size
-          found = true
-          break
-        }
-      }
-
-      // If all distinct queues are exhausted or only the same category remains, pick any remaining
-      if (!found) {
-        val anyNonEmpty = queues.firstOrNull { it.isNotEmpty() }
-        if (anyNonEmpty != null) {
-          interleaved.add(anyNonEmpty.removeAt(0))
-        } else {
-          // If pool had fewer than targetCount, cycle through interleaved to pad up to targetCount
-          val padIndex = interleaved.size
-          val base = interleaved[padIndex % interleaved.size]
-          interleaved.add(
-            base.copy(
-              id = padIndex + 1,
-              questionText = "${base.questionText} [අතිරේක පුහුණු ප්‍රශ්නය ${padIndex + 1}]"
-            )
-          )
-        }
-      }
-    }
-
-    // Re-index cleanly from 1 to 60 with metadata
-    return interleaved.take(targetCount).mapIndexed { index, q ->
-      q.copy(
-        id = index + 1,
-        year = year,
-        subject = subjectTitle
-      )
-    }
-  }
-
   // ==============================================================================
-  // 🔬 SCIENCE QUESTION POOL (Biology, Chemistry, Physics, Earth/Space)
+  // 🔬 SCIENCE QUESTION POOL
   // ==============================================================================
   private fun getScienceQuestionPool(year: String): List<PastPaperQuestion> {
     return listOf(
@@ -102,9 +37,9 @@ object TimedPastPaperRepository {
       PastPaperQuestion(
         id = 3,
         questionText = "මිනිසාගේ හෘදයේ ඔක්සිජනීකෘත (පිරිසිදු) රුධිරය දේහය පුරා රැගෙන යන ප්‍රධාන රුධිර නාලය කුමක්ද?",
-        options = listOf("මහා ධමනිය (Aorta)", "පුප්ඵුසීය ධමනිය", "මහා ශිරාව", "පුප්ඵුසීය ශිරාව"),
+        options = listOf("මහා ධමනිය", "පුප්ඵුසීය ධමනිය", "මහා ශිරාව", "පුප්ඵුසීය ශිරාව"),
         correctOptionIndex = 0,
-        explanationSinhala = "වම් කෝෂිකාවෙන් ආරම්භ වන මහා ධමනිය (Aorta) අධි පීඩනයක් යටතේ දේහය පුරා ඔක්සිජනීකෘත රුධිරය බෙදාහරියි.",
+        explanationSinhala = "වම් කෝෂිකාවෙන් ආරම්භ වන මහා ධමනිය අධි පීඩනයක් යටතේ දේහය පුරා ඔක්සිජනීකෘත රුධිරය බෙදාහරියි.",
         topicCategory = "ජීව විද්‍යාව - රුධිර සංසරණය"
       ),
       PastPaperQuestion(
@@ -157,7 +92,7 @@ object TimedPastPaperRepository {
       ),
       PastPaperQuestion(
         id = 10,
-        questionText = "ආහාර ජීරණ පද්ධතියේ ආන්ත්‍රික විලි (Villi) මඟින් ප්‍රධාන වශයෙන් සිදුවන කාර්යය කුමක්ද?",
+        questionText = "ආහාර ජීරණ පද්ධතියේ ආන්ත්‍රික විලි මඟින් ප්‍රධාන වශයෙන් සිදුවන කාර්යය කුමක්ද?",
         options = listOf("ආහාර ඇඹරීම", "ජීරණය වූ පෝෂක අවශෝෂණය කිරීම", "ආමාශයික යුෂ ශ්‍රාවය", "ආහාර ගිලීම"),
         correctOptionIndex = 1,
         explanationSinhala = "කුඩා අන්ත්‍රයේ විලි මඟින් පෘෂ්ඨික වර්ගඵලය වැඩි කර පෝෂ්‍ය පදාර්ථ රුධිරයට අවශෝෂණය වේගවත් කරයි.",
@@ -173,8 +108,8 @@ object TimedPastPaperRepository {
       ),
       PastPaperQuestion(
         id = 12,
-        questionText = "පෙලිනිසියම් (Penicillin) ප්‍රතිජීවකය මුලින්ම නිස්සාරණය කරනු ලැබුවේ කිනම් ජීවී කාණ්ඩයකින්ද?",
-        options = listOf("බැක්ටීරියා", "දිලීර (Fungi)", "වෛරස", "ප්‍රෝටෝසෝවා"),
+        questionText = "පෙලිනිසියම් ප්‍රතිජීවකය මුලින්ම නිස්සාරණය කරනු ලැබුවේ කිනම් ජීවී කාණ්ඩයකින්ද?",
+        options = listOf("බැක්ටීරියා", "දිලීර", "වෛරස", "ප්‍රෝටෝසෝවා"),
         correctOptionIndex = 1,
         explanationSinhala = "ඇලෙක්සැන්ඩර් ෆ්ලෙමින් විසින් Penicillium notatum නම් දිලීරයෙන් පෙනිසිලින් සොයා ගන්නා ලදී.",
         topicCategory = "ජීව විද්‍යාව - ප්‍රතිජීවක"
@@ -190,7 +125,7 @@ object TimedPastPaperRepository {
       PastPaperQuestion(
         id = 14,
         questionText = "මිනිස් ශ්වසන පද්ධතියේ වායු හුවමාරුව (O₂ සහ CO₂) සිදුවන ප්‍රධාන ක්ෂුද්‍ර ව්‍යුහය කුමක්ද?",
-        options = listOf("ශ්වාසනාලය", "ගර්ත (Alveoli)", "ස්වරාලය", "පෙනහළු ආවරණය"),
+        options = listOf("ශ්වාසනාලය", "ගර්ත", "ස්වරාලය", "පෙනහළු ආවරණය"),
         correctOptionIndex = 1,
         explanationSinhala = "ගර්තවල බිත්ති ඉතා තුනී තනි සෛල ස්ථරයකින් යුක්ත වන අතර රුධිර කේශනාලිකා ජාලයකින් වට වී විසරණයෙන් වායු හුවමාරු කරයි.",
         topicCategory = "ජීව විද්‍යාව - ශ්වසනය"
@@ -198,7 +133,7 @@ object TimedPastPaperRepository {
       PastPaperQuestion(
         id = 15,
         questionText = "ශාකයක ජලය හා ඛනිජ ලවණ මුලේ සිට ඉහළට පරිවහනය කරන සනාල පටකය කුමක්ද?",
-        options = listOf("ෆ්ලෝයමය", "ශෛලමය (Xylem)", "මෘදුස්තරය", "දෘඪස්තරය"),
+        options = listOf("ෆ්ලෝයමය", "ශෛලමය", "මෘදුස්තරය", "දෘඪස්තරය"),
         correctOptionIndex = 1,
         explanationSinhala = "ශෛලම පටකය මඟින් ජලය සහ ඛනිජ පරිවහනය කරන අතර ෆ්ලෝයමය මඟින් නිපදවූ ආහාර පරිවහනය කරයි.",
         topicCategory = "ජීව විද්‍යාව - ශාක පටක"
@@ -216,7 +151,7 @@ object TimedPastPaperRepository {
       PastPaperQuestion(
         id = 17,
         questionText = "ආවර්තිතා වගුවේ 1 වන කාණ්ඩයේ මූලද්‍රව්‍ය හඳුන්වන විශේෂ නාමය කුමක්ද?",
-        options = listOf("උච්ච වායු", "ක්ෂාර ලෝහ (Alkali Metals)", "හැලජන", "ක්ෂාරීය පාංශු ලෝහ"),
+        options = listOf("උච්ච වායු", "ක්ෂාර ලෝහ", "හැලජන", "ක්ෂාරීය පාංශු ලෝහ"),
         correctOptionIndex = 1,
         explanationSinhala = "Li, Na, K ආදී 1 කාණ්ඩයේ මූලද්‍රව්‍ය ක්ෂාර ලෝහ ලෙස හඳුන්වයි.",
         topicCategory = "රසායන විද්‍යාව - ආවර්තිතා වගුව"
@@ -224,15 +159,15 @@ object TimedPastPaperRepository {
       PastPaperQuestion(
         id = 18,
         questionText = "ජලීය ද්‍රාවණයක pH අගය 7 ට වඩා අඩු නම් එම ද්‍රාවණය කවර ස්වභාවයක් ගනීද?",
-        options = listOf("උදාසීන", "ආම්ලික (Acidic)", "භෂ්මික", "ලවණමය"),
+        options = listOf("උදාසීන", "ආම්ලික", "භෂ්මික", "ලවණමය"),
         correctOptionIndex = 1,
         explanationSinhala = "pH අගය 0 සිට 7 දක්වා ආම්ලික වේ. 7 උදාසීන වන අතර 7 සිට 14 දක්වා භෂ්මික වේ.",
         topicCategory = "රසායන විද්‍යාව - අම්ල හා භෂ්ම"
       ),
       PastPaperQuestion(
         id = 19,
-        questionText = "සෝඩියම් ක්ලෝරයිඩ් (NaCl) ස්ඵටික සෑදීමේදී පරමාණු අතර ඇතිවන රසායනික බන්ධන වර්ගය කුමක්ද?",
-        options = listOf("සහසංයුජ බන්ධනය", "අයනික බන්ධනය (Ionic Bond)", "හයිඩ්‍රජන් බන්ධනය", "ලෝහක බන්ධනය"),
+        questionText = "සෝඩියම් ක්ලෝරයිඩ් ස්ඵටික සෑදීමේදී පරමාණු අතර ඇතිවන රසායනික බන්ධන වර්ගය කුමක්ද?",
+        options = listOf("සහසංයුජ බන්ධනය", "අයනික බන්ධනය", "හයිඩ්‍රජන් බන්ධනය", "ලෝහක බන්ධනය"),
         correctOptionIndex = 1,
         explanationSinhala = "සෝඩියම් ලෝහය ඉලෙක්ට්‍රෝනයක් ක්ලෝරීන් වෙත පූර්ණ ලෙස ලබා දී Na⁺ සහ Cl⁻ අයන අතර විද්‍යුත් ස්ථිතික ආකර්ෂණයෙන් අයනික බන්ධන සාදයි.",
         topicCategory = "රසායන විද්‍යාව - රසායනික බන්ධන"
@@ -247,7 +182,7 @@ object TimedPastPaperRepository {
       ),
       PastPaperQuestion(
         id = 21,
-        questionText = "යකඩ මලකෑම (Rusting) සඳහා අත්‍යවශ්‍ය වන සාධක දෙක මොනවාද?",
+        questionText = "යකඩ මලකෑම සඳහා අත්‍යවශ්‍ය වන සාධක දෙක මොනවාද?",
         options = listOf("ඔක්සිජන් සහ කාබන්", "ඔක්සිජන් සහ තෙතමනය (ජලය)", "ආලෝකය සහ නයිට්‍රජන්", "කාබන් ඩයොක්සයිඩ් පමණි"),
         correctOptionIndex = 1,
         explanationSinhala = "යකඩ මලකෑම විද්‍යුත් රසායනික ක්‍රියාවලියක් වන අතර ඒ සඳහා ඔක්සිජන් වායුව හා ජලය අත්‍යවශ්‍ය වේ.",
@@ -255,7 +190,7 @@ object TimedPastPaperRepository {
       ),
       PastPaperQuestion(
         id = 22,
-        questionText = "කාබන් පරමාණුවේ සංයුජතාව (Valency) කීයද?",
+        questionText = "කාබන් පරමාණුවේ සංයුජතාව කීයද?",
         options = listOf("1", "2", "4", "6"),
         correctOptionIndex = 2,
         explanationSinhala = "කාබන්හි ඉලෙක්ට්‍රෝන වින්‍යාසය 2, 4 බැවින් බාහිර කවචය සම්පූර්ණ කර ගැනීමට ඉලෙක්ට්‍රෝන 4 ක් හවුලේ තබා ගනී (සංයුජතාව 4).",
@@ -264,7 +199,7 @@ object TimedPastPaperRepository {
       PastPaperQuestion(
         id = 23,
         questionText = "රසායනික ප්‍රතික්‍රියාවක වේගය වැඩි කිරීම සඳහා යොදන එහෙත් අවසානයේ වෙනස් නොවී ඉතිරි වන ද්‍රව්‍යය කුමක්ද?",
-        options = listOf("ප්‍රතික්‍රියකය", "උත්ප්‍රේරකය (Catalyst)", "ඵලය", "ද්‍රාවකය"),
+        options = listOf("ප්‍රතික්‍රියකය", "උත්ප්‍රේරකය", "ඵලය", "ද්‍රාවකය"),
         correctOptionIndex = 1,
         explanationSinhala = "උත්ප්‍රේරක මඟින් ප්‍රතික්‍රියාවේ සක්‍රියන ශක්තිය පහත හෙළා ප්‍රතික්‍රියා සීඝ්‍රතාව වැඩි කරයි.",
         topicCategory = "රසායන විද්‍යාව - ප්‍රතික්‍රියා සීඝ්‍රතාව"
@@ -280,15 +215,15 @@ object TimedPastPaperRepository {
       PastPaperQuestion(
         id = 25,
         questionText = "අම්ලයක් හා භෂ්මයක් එකිනෙක ප්‍රතික්‍රියා කර ලවණ හා ජලය සෑදීමේ ක්‍රියාවලිය කුමක්ද?",
-        options = listOf("උදාසීනීකරණය (Neutralization)", "ඔක්සිකරණය", "විජලනය", "විඝටනය"),
+        options = listOf("උදාසීනීකරණය", "ඔක්සිකරණය", "විජලනය", "විඝටනය"),
         correctOptionIndex = 0,
         explanationSinhala = "අම්ල + භෂ්ම → ලවණ + ජලය යන ප්‍රතික්‍රියාව උදාසීනීකරණ ප්‍රතික්‍රියාවක් ලෙස හැඳින්වේ.",
         topicCategory = "රසායන විද්‍යාව - රසායනික ප්‍රතික්‍රියා"
       ),
       PastPaperQuestion(
         id = 26,
-        questionText = "කාබන්හි බහුරූපී (Allotrope) ආකාරයක් වන අතර විදුලිය සන්නයනය කළ හැකි අලෝහය කුමක්ද?",
-        options = listOf("දියමන්ති", "මිනිරන් (Graphite)", "සල්ෆර්", "පොස්පරස්"),
+        questionText = "කාබන්හි බහුරූපී ආකාරයක් වන අතර විදුලිය සන්නයනය කළ හැකි අලෝහය කුමක්ද?",
+        options = listOf("දියමන්ති", "මිනිරන්", "සල්ෆර්", "පොස්පරස්"),
         correctOptionIndex = 1,
         explanationSinhala = "මිනිරන්හි එක් කාබන් පරමාණුවක් වෙනත් කාබන් 3 ක් සමඟ බැඳී නිදහස් ඉලෙක්ට්‍රෝන පවතින බැවින් විදුලිය සන්නයනය කරයි.",
         topicCategory = "රසායන විද්‍යාව - පදාර්ථය"
@@ -298,12 +233,12 @@ object TimedPastPaperRepository {
         questionText = "සාමාන්‍ය උෂ්ණත්වයේදී හා පීඩනයේදී ද්‍රව තත්ත්වයේ පවතින එකම ලෝහය කුමක්ද?",
         options = listOf("ලෙඩ් (ඊයම්)", "රසදිය (Mercury - Hg)", "සෝඩියම්", "ඇලුමිනියම්"),
         correctOptionIndex = 1,
-        explanationSinhala = "රසදිය (Hg) කාමර උෂ්ණත්වයේදී ද්‍රව තත්ත්වයේ පවතින එකම ලෝහමය මූලද්‍රව්‍යය වේ.",
+        explanationSinhala = "රසදිය කාමර උෂ්ණත්වයේදී ද්‍රව තත්ත්වයේ පවතින එකම ලෝහමය මූලද්‍රව්‍යය වේ.",
         topicCategory = "රසායන විද්‍යාව - ලෝහ"
       ),
       PastPaperQuestion(
         id = 28,
-        questionText = "හුණු දියර (Ca(OH)₂) කිරි පාට කරන්නේ කිනම් වායුව බුබුලනය කළ විටද?",
+        questionText = "හුණු දියර₂) කිරි පාට කරන්නේ කිනම් වායුව බුබුලනය කළ විටද?",
         options = listOf("ඔක්සිජන් වායුව", "කාබන් ඩයොක්සයිඩ් වායුව (CO₂)", "හයිඩ්‍රජන් වායුව", "ක්ලෝරීන් වායුව"),
         correctOptionIndex = 1,
         explanationSinhala = "CO₂ හුණු දියර සමඟ ප්‍රතික්‍රියා කර ජලයේ අද්‍රාව්‍ය සුදු පැහැති කැල්සියම් කාබනේට් (CaCO₃) අවක්ෂේපය සාදයි.",
@@ -319,7 +254,7 @@ object TimedPastPaperRepository {
       ),
       PastPaperQuestion(
         id = 30,
-        questionText = "ද්‍රාව්‍යතාව (Solubility) කෙරෙහි බලනොපාන සාධකය කුමක්ද?",
+        questionText = "ද්‍රාව්‍යතාව කෙරෙහි බලනොපාන සාධකය කුමක්ද?",
         options = listOf("උෂ්ණත්වය", "ද්‍රාව්‍යයේ ස්වභාවය", "ද්‍රාවකයේ ස්වභාවය", "පාත්‍රයේ හැඩය"),
         correctOptionIndex = 3,
         explanationSinhala = "ද්‍රාව්‍යතාව කෙරෙහි උෂ්ණත්වය හා ද්‍රව්‍යවල රසායනික ස්වභාවය බලපාන නමුත් අඩංගු භාජනයේ හැඩය කිසිදු බලපෑමක් නොකරයි.",
@@ -337,15 +272,15 @@ object TimedPastPaperRepository {
       ),
       PastPaperQuestion(
         id = 32,
-        questionText = "ජාත්‍යන්තර ක්‍රමයේ (SI) බලය මනින සම්මත ඒකකය කුමක්ද?",
-        options = listOf("ජූල් (J)", "නිව්ටන් (N)", "වොට් (W)", "පැස්කල් (Pa)"),
+        questionText = "ජාත්‍යන්තර ක්‍රමයේ බලය මනින සම්මත ඒකකය කුමක්ද?",
+        options = listOf("ජූල්", "නිව්ටන්", "වොට්", "පැස්කල්"),
         correctOptionIndex = 1,
-        explanationSinhala = "බලය මනින SI ඒකකය නිව්ටන් (N) වේ. 1 N = 1 kg m s⁻².",
+        explanationSinhala = "බලය මනින SI ඒකකය නිව්ටන් වේ. 1 N = 1 kg m s⁻².",
         topicCategory = "භෞතික විද්‍යාව - මිනුම් ඒකක"
       ),
       PastPaperQuestion(
         id = 33,
-        questionText = "ඕම්ගේ නියමයට අදාළව විභව අන්තරය (V), ධාරාව (I) සහ ප්‍රතිරෝධය (R) අතර සම්බන්ධතාවය කුමක්ද?",
+        questionText = "ඕම්ගේ නියමයට අදාළව විභව අන්තරය අතර සම්බන්ධතාවය කුමක්ද?",
         options = listOf("V = I / R", "V = IR", "I = VR", "R = VI"),
         correctOptionIndex = 1,
         explanationSinhala = "නියත උෂ්ණත්වයේ පවතින සන්නායකයක V = IR වේ.",
@@ -369,7 +304,7 @@ object TimedPastPaperRepository {
       ),
       PastPaperQuestion(
         id = 36,
-        questionText = "තරල පීඩනය (P) සෙවීමේ සූත්‍රය කුමක්ද? (h = ගැඹුර, ρ = ඝනත්වය, g = ගුරුත්වජ ත්වරණය)",
+        questionText = "තරල පීඩනය සෙවීමේ සූත්‍රය කුමක්ද? (h = ගැඹුර, ρ = ඝනත්වය, g = ගුරුත්වජ ත්වරණය)",
         options = listOf("P = hρg", "P = F/d", "P = mgh", "P = 1/2 mv²"),
         correctOptionIndex = 0,
         explanationSinhala = "ද්‍රව කඳක ගැඹුර සමග පීඩනය P = hρg අනුව වැඩි වේ.",
@@ -386,7 +321,7 @@ object TimedPastPaperRepository {
       PastPaperQuestion(
         id = 38,
         questionText = "සූර්යයාගේ සිට පෘථිවියට තාපය සම්ප්‍රේෂණය වන ප්‍රධාන ක්‍රමය කුමක්ද?",
-        options = listOf("සන්නයනය", "සංවහනය", "විකිරණය (Radiation)", "විසරණය"),
+        options = listOf("සන්නයනය", "සංවහනය", "විකිරණය", "විසරණය"),
         correctOptionIndex = 2,
         explanationSinhala = "හිස් අවකාශය හරහා තාපය ගමන් කිරීමට මාධ්‍යයක් අවශ්‍ය නොවන විකිරණ ක්‍රමය යොදා ගනී.",
         topicCategory = "භෞතික විද්‍යාව - තාපය"
@@ -401,23 +336,23 @@ object TimedPastPaperRepository {
       ),
       PastPaperQuestion(
         id = 40,
-        questionText = "අවකල කාචයකින් (Concave Lens) සෑම විටම ලබාදෙන ප්‍රතිබිම්බයේ ස්වභාවය කුමක්ද?",
-        options = listOf("තාත්වික හා උඩුකුරු", "මායා හා උඩුකුරු (Virtual & Upright)", "තාත්වික හා යටිකුරු", "විශාලිත හා තාත්වික"),
+        questionText = "අවකල කාචයකින් සෑම විටම ලබාදෙන ප්‍රතිබිම්බයේ ස්වභාවය කුමක්ද?",
+        options = listOf("තාත්වික හා උඩුකුරු", "මායා හා උඩුකුරු", "තාත්වික හා යටිකුරු", "විශාලිත හා තාත්වික"),
         correctOptionIndex = 1,
         explanationSinhala = "අවකල කාචයකින් සෑම විටම කුඩා වූ, උඩුකුරු, මායා ප්‍රතිබිම්බයක් සාදයි.",
         topicCategory = "භෞතික විද්‍යාව - කාච"
       ),
       PastPaperQuestion(
         id = 41,
-        questionText = "ශබ්දයේ තාරතාව (Pitch) තීරණය වන්නේ කිනම් ලක්ෂණය මතද?",
-        options = listOf("විස්තාරය", "සංඛ්‍යාතය (Frequency)", "තරංග ආයාමය පමණි", "වේගය"),
+        questionText = "ශබ්දයේ තාරතාව තීරණය වන්නේ කිනම් ලක්ෂණය මතද?",
+        options = listOf("විස්තාරය", "සංඛ්‍යාතය", "තරංග ආයාමය පමණි", "වේගය"),
         correctOptionIndex = 1,
         explanationSinhala = "සංඛ්‍යාතය වැඩි වන විට තාරතාව (හඬෙහි සිහින් බව) වැඩි වේ.",
         topicCategory = "භෞතික විද්‍යාව - ශබ්දය"
       ),
       PastPaperQuestion(
         id = 42,
-        questionText = "පරිවර්තකයක (Transformer) ප්‍රාථමික දඟරයේ වෝල්ටීයතාව 240 V ද, දඟර අනුපාතය 2:1 ද නම් ද්විතීයික වෝල්ටීයතාව කීයද?",
+        questionText = "පරිවර්තකයක ප්‍රාථමික දඟරයේ වෝල්ටීයතාව 240 V ද, දඟර අනුපාතය 2:1 ද නම් ද්විතීයික වෝල්ටීයතාව කීයද?",
         options = listOf("480 V", "120 V", "240 V", "60 V"),
         correctOptionIndex = 1,
         explanationSinhala = "Vs / Vp = Ns / Np අනුව Vs = 240 × (1/2) = 120 V (අවපාත පරිවර්තකයකි).",
@@ -425,7 +360,7 @@ object TimedPastPaperRepository {
       ),
       PastPaperQuestion(
         id = 43,
-        questionText = "pn සන්ධි ඩයෝඩයක ඉදිරි නැඹුරු (Forward bias) අවස්ථාවේදී සිදුවන්නේ කුමක්ද?",
+        questionText = "pn සන්ධි ඩයෝඩයක ඉදිරි නැඹුරු අවස්ථාවේදී සිදුවන්නේ කුමක්ද?",
         options = listOf("විදුලිය ගලා නොයයි", "ධාරාව පහසුවෙන් ගලා යයි", "ප්‍රතිරෝධය අනන්ත වේ", "ඩයෝඩය පිලිස්සී යයි"),
         correctOptionIndex = 1,
         explanationSinhala = "ඉදිරි නැඹුරුවේදී ක්ෂය වන කලාපය සිහින් වී ධාරාව පහසුවෙන් ඉදිරියට ගලා යයි.",
@@ -434,32 +369,32 @@ object TimedPastPaperRepository {
       PastPaperQuestion(
         id = 44,
         questionText = "ස්කන්ධය 1000 kg වූ මෝටර් රථයක් 20 m s⁻¹ ප්‍රවේගයෙන් ගමන් කරන්නේ නම් එහි චාලක ශක්තිය කීයද?",
-        options = listOf("10,000 J", "200,000 J (200 kJ)", "400,000 J", "20,000 J"),
+        options = listOf("10,000 J", "200,000 J", "400,000 J", "20,000 J"),
         correctOptionIndex = 1,
-        explanationSinhala = "Ek = 1/2 mv² = 1/2 × 1000 × (20)² = 500 × 400 = 200,000 J (200 kJ).",
+        explanationSinhala = "Ek = 1/2 mv² = 1/2 × 1000 × (20)² = 500 × 400 = 200,000 J.",
         topicCategory = "භෞතික විද්‍යාව - යාන්ත්‍ර විද්‍යාව"
       ),
       PastPaperQuestion(
         id = 45,
         questionText = "ගෘහ විදුලි පරිපථයක විදුලි උපකරණ එකිනෙකට සම්බන්ධ කර ඇත්තේ කිනම් ආකාරයටද?",
-        options = listOf("ශ්‍රේණිගතව", "සමාන්තරගතව (Parallel)", "ශ්‍රේණිගත හා සමාන්තර මිශ්‍රව", "චක්‍රීයව"),
+        options = listOf("ශ්‍රේණිගතව", "සමාන්තරගතව", "ශ්‍රේණිගත හා සමාන්තර මිශ්‍රව", "චක්‍රීයව"),
         correctOptionIndex = 1,
-        explanationSinhala = "සමාන්තරගතව සම්බන්ධ කළ විට සෑම උපකරණයකටම නියමිත පූර්ණ වෝල්ටීයතාව (230 V) ලැබෙන අතර එකක් ක්‍රියා විරහිත වුවද අනෙක්වා ක්‍රියා කරයි.",
+        explanationSinhala = "සමාන්තරගතව සම්බන්ධ කළ විට සෑම උපකරණයකටම නියමිත පූර්ණ වෝල්ටීයතාව ලැබෙන අතර එකක් ක්‍රියා විරහිත වුවද අනෙක්වා ක්‍රියා කරයි.",
         topicCategory = "භෞතික විද්‍යාව - ගෘහ විදුලිය"
       ),
 
       // --- EARTH & SPACE / GENERAL SCIENCE ---
       PastPaperQuestion(
         id = 46,
-        questionText = "පෘථිවි වායුගෝලයේ ඕසෝන් වියන (Ozone Layer) ප්‍රධාන වශයෙන් පිහිටා ඇති ස්ථරය කුමක්ද?",
-        options = listOf("පරිවර්තී ගෝලය (Troposphere)", "ස්ථර ගෝලය (Stratosphere)", "මධ්‍ය ගෝලය", "තාප ගෝලය"),
+        questionText = "පෘථිවි වායුගෝලයේ ඕසෝන් වියන ප්‍රධාන වශයෙන් පිහිටා ඇති ස්ථරය කුමක්ද?",
+        options = listOf("පරිවර්තී ගෝලය", "ස්ථර ගෝලය", "මධ්‍ය ගෝලය", "තාප ගෝලය"),
         correctOptionIndex = 1,
-        explanationSinhala = "ඕසෝන් ස්ථරය ස්ථර ගෝලයේ (Stratosphere) පිහිටා ඇති අතර අහිතකර UV කිරණ උරා ගනී.",
+        explanationSinhala = "ඕසෝන් ස්ථරය ස්ථර ගෝලයේ පිහිටා ඇති අතර අහිතකර UV කිරණ උරා ගනී.",
         topicCategory = "පෘථිවි විද්‍යාව - වායුගෝලය"
       ),
       PastPaperQuestion(
         id = 47,
-        questionText = "හරිතාගාර ආචරණයට (Greenhouse effect) වැඩිම දායකත්වයක් සපයන මිනිස් ක්‍රියාකාරකම් මඟින් නිකුත් වන වායුව කුමක්ද?",
+        questionText = "හරිතාගාර ආචරණයට වැඩිම දායකත්වයක් සපයන මිනිස් ක්‍රියාකාරකම් මඟින් නිකුත් වන වායුව කුමක්ද?",
         options = listOf("කාබන් මොනොක්සයිඩ්", "කාබන් ඩයොක්සයිඩ් (CO₂)", "ඔක්සිජන්", "හීලියම්"),
         correctOptionIndex = 1,
         explanationSinhala = "පොසිල ඉන්ධන දහනය නිසා වායුගෝලයට එක්වන අතිරික්ත CO₂ තාප විකිරණ උරාගෙන ගෝලීය උෂ්ණත්වය ඉහළ නංවයි.",
@@ -475,16 +410,16 @@ object TimedPastPaperRepository {
       ),
       PastPaperQuestion(
         id = 49,
-        questionText = "පුනර්ජනනීය බලශක්ති (Renewable Energy) ප්‍රභවයක් සඳහා උදාහරණයක් නොවන්නේ කුමක්ද?",
-        options = listOf("සූර්ය බලය", "සුළං බලය", "ගල් අඟුරු (Coal)", "ජල විදුලිය"),
+        questionText = "පුනර්ජනනීය බලශක්ති ප්‍රභවයක් සඳහා උදාහරණයක් නොවන්නේ කුමක්ද?",
+        options = listOf("සූර්ය බලය", "සුළං බලය", "ගල් අඟුරු", "ජල විදුලිය"),
         correctOptionIndex = 2,
         explanationSinhala = "ගල් අඟුරු යනු ක්ෂය වන පොසිල ඉන්ධනයක් වන අතර එය පුනර්ජනනීය නොවේ.",
         topicCategory = "පාරිසරික විද්‍යාව - බලශක්තිය"
       ),
       PastPaperQuestion(
         id = 50,
-        questionText = "ශ්‍රී ලංකාවේ බහුලව හමුවන ඉහළ ආර්ථික වටිනාකමක් ඇති මිනිරන් (Graphite) අයත් වන්නේ කිනම් පාෂාණ වර්ගයටද?",
-        options = listOf("ආග්නේය පාෂාණ", "අවසාදිත පාෂාණ", "විපරීත පාෂාණ (Metamorphic)", "ගිනිකඳු පාෂාණ"),
+        questionText = "ශ්‍රී ලංකාවේ බහුලව හමුවන ඉහළ ආර්ථික වටිනාකමක් ඇති මිනිරන් අයත් වන්නේ කිනම් පාෂාණ වර්ගයටද?",
+        options = listOf("ආග්නේය පාෂාණ", "අවසාදිත පාෂාණ", "විපරීත පාෂාණ", "ගිනිකඳු පාෂාණ"),
         correctOptionIndex = 2,
         explanationSinhala = "අධික උෂ්ණත්වය සහ පීඩනය නිසා විපරීත වූ පාෂාණ ස්ථර තුළ මිනිරන් තැන්පතු හටගනී.",
         topicCategory = "භූ විද්‍යාව - ඛනිජ"
@@ -500,7 +435,7 @@ object TimedPastPaperRepository {
       PastPaperQuestion(
         id = 52,
         questionText = "ලෝහ සක්‍රියතා ශ්‍රේණියේ ඉහළින්ම පිහිටි සක්‍රියතම ලෝහ නිස්සාරණය කරන්නේ කිනම් ක්‍රමයෙන්ද?",
-        options = listOf("කාබන් මඟින් ඔක්සිහරණයෙන්", "විද්‍යුත් විච්ඡේදනයෙන් (Electrolysis)", "හුමාලයෙන් රත් කිරීමෙන්", "ස්වභාවිකව නිදහස්ව සොයාගැනීමෙන්"),
+        options = listOf("කාබන් මඟින් ඔක්සිහරණයෙන්", "විද්‍යුත් විච්ඡේදනයෙන්", "හුමාලයෙන් රත් කිරීමෙන්", "ස්වභාවිකව නිදහස්ව සොයාගැනීමෙන්"),
         correctOptionIndex = 1,
         explanationSinhala = "K, Na, Ca, Mg, Al ආදී ඉහළ සක්‍රිය ලෝහ ඔක්සිජන් සමඟ තදින් බැඳී ඇති බැවින් ඒවා උණු කළ ලවණ විද්‍යුත් විච්ඡේදනයෙන් වෙන් කරයි.",
         topicCategory = "රසායන විද්‍යාව - ලෝහ නිස්සාරණය"
@@ -508,14 +443,14 @@ object TimedPastPaperRepository {
       PastPaperQuestion(
         id = 53,
         questionText = "ධ්වනි තරංග මාධ්‍යයක් හරහා සම්ප්‍රේෂණය වන ආකාරය කුමක්ද?",
-        options = listOf("තිරස් තරංග ලෙස", "අන්වායාම තරංග (Longitudinal waves) ලෙස", "විද්‍යුත් චුම්බක තරංග ලෙස", "ස්ථාවර තරංග ලෙස පමණි"),
+        options = listOf("තිරස් තරංග ලෙස", "අන්වායාම තරංග ලෙස", "විද්‍යුත් චුම්බක තරංග ලෙස", "ස්ථාවර තරංග ලෙස පමණි"),
         correctOptionIndex = 1,
         explanationSinhala = "ශබ්ද තරංග යනු මාධ්‍ය අංශු කම්පනය වන දිශාවට සමාන්තරව සම්පීඩන හා විරලන ඇති කරමින් ගමන් කරන අන්වායාම තරංග වේ.",
         topicCategory = "භෞතික විද්‍යාව - තරංග"
       ),
       PastPaperQuestion(
         id = 54,
-        questionText = "මිනිස් රුධිරයේ ඇති ප්‍රතිදේහ (Antibodies) නිපදවනු ලබන රුධිර සෛල වර්ගය කුමක්ද?",
+        questionText = "මිනිස් රුධිරයේ ඇති ප්‍රතිදේහ නිපදවනු ලබන රුධිර සෛල වර්ගය කුමක්ද?",
         options = listOf("රතු රුධිරාණු", "ලිම්ෆොසයිට (සුදු රුධිරාණු)", "රුධිර පට්ටිකා", "රුධිර ප්ලාස්මාව"),
         correctOptionIndex = 1,
         explanationSinhala = "B-ලිම්ෆොසයිට මඟින් රෝග කාරක නසන ප්‍රතිදේහ නිපදවා දේහ ප්‍රතිශක්තිය සපයයි.",
@@ -523,7 +458,7 @@ object TimedPastPaperRepository {
       ),
       PastPaperQuestion(
         id = 55,
-        questionText = "ජලයේ තාවකාලික කඨිනත්වයට (Temporary Hardness) හේතු වන රසායනික සංයෝගය කුමක්ද?",
+        questionText = "ජලයේ තාවකාලික කඨිනත්වයට හේතු වන රසායනික සංයෝගය කුමක්ද?",
         options = listOf("කැල්සියම් සල්ෆේට්", "කැල්සියම් බයිකාබනේට් (Ca(HCO₃)₂)", "මැග්නීසියම් ක්ලෝරයිඩ්", "සෝඩියම් කාබනේට්"),
         correctOptionIndex = 1,
         explanationSinhala = "Ca සහ Mg වල බයිකාබනේට් නිසා තාවකාලික කඨිනත්වය ඇතිවන අතර රත් කිරීමෙන් ඉවත් කළ හැක.",
@@ -532,15 +467,15 @@ object TimedPastPaperRepository {
       PastPaperQuestion(
         id = 56,
         questionText = "වස්තුවක ඝනත්වය ජලයේ ඝනත්වයට වඩා අඩු වූ විට එම වස්තුවට සිදුවන්නේ කුමක්ද?",
-        options = listOf("ජලයේ ගිලී පතුලේ තැන්පත් වේ", "ජලය මත පාවෙයි (Floats)", "ජලය සමඟ දියවී යයි", "වාෂ්ප වී යයි"),
+        options = listOf("ජලයේ ගිලී පතුලේ තැන්පත් වේ", "ජලය මත පාවෙයි", "ජලය සමඟ දියවී යයි", "වාෂ්ප වී යයි"),
         correctOptionIndex = 1,
         explanationSinhala = "ප්ලාවන නියමය අනුව වස්තුවේ ඝනත්වය ද්‍රවයේ ඝනත්වයට වඩා අඩු නම් එය පා වේ.",
         topicCategory = "භෞතික විද්‍යාව - ප්ලාවනය"
       ),
       PastPaperQuestion(
         id = 57,
-        questionText = "මිනිස් ඇසේ කාචය මඟින් දෘෂ්ටිවිතානය (Retina) මත සාදන ප්‍රතිබිම්බයේ ස්වභාවය කුමක්ද?",
-        options = listOf("උඩුකුරු හා විශාලිත", "යටිකුරු හා තාත්වික (Inverted & Real)", "මායා හා උඩුකුරු", "අතාත්වික හා යටිකුරු"),
+        questionText = "මිනිස් ඇසේ කාචය මඟින් දෘෂ්ටිවිතානය මත සාදන ප්‍රතිබිම්බයේ ස්වභාවය කුමක්ද?",
+        options = listOf("උඩුකුරු හා විශාලිත", "යටිකුරු හා තාත්වික", "මායා හා උඩුකුරු", "අතාත්වික හා යටිකුරු"),
         correctOptionIndex = 1,
         explanationSinhala = "ඇස් කාචය උත්තල කාචයක් බැවින් දෘෂ්ටිවිතානය මත යටිකුරු තාත්වික ප්‍රතිබිම්බයක් සාදන අතර මොළය මඟින් එය උඩුකුරු කර හඳුනා ගනී.",
         topicCategory = "ජීව විද්‍යාව - සංවේදී අවයව"
@@ -548,14 +483,14 @@ object TimedPastPaperRepository {
       PastPaperQuestion(
         id = 58,
         questionText = "රසායනික සංයෝගයක අඩංගු මූලද්‍රව්‍යවල සරලම පූර්ණ සංඛ්‍යා අනුපාතය දක්වන සූත්‍රය කුමක්ද?",
-        options = listOf("අණුක සූත්‍රය", "අනුභවික සූත්‍රය (Empirical formula)", "ව්‍යුහ සූත්‍රය", "අයනික සූත්‍රය"),
+        options = listOf("අණුක සූත්‍රය", "අනුභවික සූත්‍රය", "ව්‍යුහ සූත්‍රය", "අයනික සූත්‍රය"),
         correctOptionIndex = 1,
         explanationSinhala = "අනුභවික සූත්‍රය මඟින් සංයෝගයක පරමාණු අතර සරලම පූර්ණ සංඛ්‍යා අනුපාතය දක්වයි (උදා: ග්ලූකෝස් අණුක C₆H₁₂O₆, අනුභවික CH₂O).",
         topicCategory = "රසායන විද්‍යාව - රසායනික ගණනය"
       ),
       PastPaperQuestion(
         id = 59,
-        questionText = "ආලෝක ප්‍රභවයක සිට දුර 2 ගුණයකින් වැඩි වන විට එම ප්‍රභවයෙන් ලැබෙන දීප්තිය (Illuminance) වෙනස් වන්නේ කෙසේද?",
+        questionText = "ආලෝක ප්‍රභවයක සිට දුර 2 ගුණයකින් වැඩි වන විට එම ප්‍රභවයෙන් ලැබෙන දීප්තිය වෙනස් වන්නේ කෙසේද?",
         options = listOf("දෙගුණයක් වේ", "හතරෙන් එකක් (1/4) දක්වා අඩු වේ", "වෙනස් නොවේ", "අටෙන් එකක් වේ"),
         correctOptionIndex = 1,
         explanationSinhala = "දීප්තිය දුරෙහි වර්ගයට ප්‍රතිලෝමව සමානුපාතික වේ (වර්ග ප්‍රතිලෝම නියමය: E ∝ 1/d²).",
@@ -564,7 +499,7 @@ object TimedPastPaperRepository {
       PastPaperQuestion(
         id = 60,
         questionText = "ජෛවගෝලයේ නයිට්‍රජන් චක්‍රයේදී වායුගෝලීය නයිට්‍රජන් පසෙහි තිර කරන්නේ කිනම් බැක්ටීරියාවද?",
-        options = listOf("රයිසෝබියම් (Rhizobium)", "ලැක්ටොබැසිලස්", "යීස්ට්", "ඊ.කෝලයි"),
+        options = listOf("රයිසෝබියම්", "ලැක්ටොබැසිලස්", "යීස්ට්", "ඊ.කෝලයි"),
         correctOptionIndex = 0,
         explanationSinhala = "රනිල ශාක මූල ගැටිතිවල වෙසෙන රයිසෝබියම් සහ ක්ලොස්ට්‍රිඩියම් වායුගෝලීය නයිට්‍රජන් තිර කරයි.",
         topicCategory = "ජීව විද්‍යාව - ජෛව චක්‍ර"
@@ -573,7 +508,7 @@ object TimedPastPaperRepository {
   }
 
   // ==============================================================================
-  // 🏛️ HISTORY QUESTION POOL (Anuradhapura, Polonnaruwa, Kandy, Colonial, World)
+  // 🏛️ HISTORY QUESTION POOL
   // ==============================================================================
   private fun getHistoryQuestionPool(year: String): List<PastPaperQuestion> {
     return listOf(
@@ -676,7 +611,7 @@ object TimedPastPaperRepository {
       PastPaperQuestion(
         id = 13,
         questionText = "සීතාවක රාජධානියේ පෘතුගීසීන්ට එරෙහිව මුල්ලේරියා සටන මෙහෙයවූ වීර පාලකයා කවුරුන්ද?",
-        options = listOf("මායාදුන්නේ රජු", "ටිකිරි කුමරු (1 වන රාජසිංහ රජු)", "වීදිය බණ්ඩාර", "ධර්මපාල රජු"),
+        options = listOf("සීතාවක මායාදුන්නේ රජතුමා", "ටිකිරි කුමරු හෙවත් රාජසිංහ රජු", "කෝට්ටේ සෙන්පති වීදිය බණ්ඩාර", "කෝට්ටේ දොන් ජුවාන් ධර්මපාල"),
         correctOptionIndex = 1,
         explanationSinhala = "1 වන රාජසිංහ රජු ක්‍රි.ව. 1562 මුල්ලේරියා වෙලේදී පෘතුගීසි බලඇණියක් සම්පූර්ණයෙන්ම සමූලඝාතනය කළේය.",
         topicCategory = "ඉතිහාසය - සීතාවක හා සටන්"
@@ -691,7 +626,7 @@ object TimedPastPaperRepository {
       ),
       PastPaperQuestion(
         id = 15,
-        questionText = "පෘතුගීසීන් පලවා හැරීම සඳහා ලන්දේසීන් (Dutch) සමඟ ගිවිසුම් ගැසූ උඩරට රජු කවුරුන්ද?",
+        questionText = "පෘතුගීසීන් පලවා හැරීම සඳහා ලන්දේසීන් සමඟ ගිවිසුම් ගැසූ උඩරට රජු කවුරුන්ද?",
         options = listOf("1 වන විමලධර්මසූරිය", "2 වන රාජසිංහ රජු", "ශ්‍රී වීරපරාක්‍රම නරේන්ද්‍රසිංහ", "කීර්ති ශ්‍රී රාජසිංහ"),
         correctOptionIndex = 1,
         explanationSinhala = "ක්‍රි.ව. 1638 දී 2 වන රාජසිංහ රජු ලන්දේසීන් සමඟ ගිවිසුම් ගැසූ අතර 'ඉඟුරු දී මිරිස් ගත්තාක් මෙන්' ලන්දේසීහු මුහුදුබඩ අත්පත් කරගත්හ.",
@@ -708,7 +643,7 @@ object TimedPastPaperRepository {
       PastPaperQuestion(
         id = 17,
         questionText = "1818 ඌව-වෙල්ලස්ස නිදහස් අරගලයේ ප්‍රධාන සෙන්පතියා ලෙස නායකත්වය දුන්නේ කවුරුන්ද?",
-        options = listOf("මොනරවිල කැප්පෙටිපොළ දිසාව", "වීර පුරන් අප්පු", "ගොංගාලේගොඩ බණ්ඩා", "ඇහැලේපොළ අදිකාරම්"),
+        options = listOf("මොනරවිල කැප්පෙටිපොළ දිසාව", "වීර හෙන්රි පුරන් අප්පු", "වීර ගොංගාලේගොඩ බණ්ඩා", "ඇහැලේපොළ මහ අදිකාරම්"),
         correctOptionIndex = 0,
         explanationSinhala = "ඉංග්‍රීසි හමුදාව අතහැර ජනතාව වෙනුවෙන් කැරැල්ල මෙහෙයවූ වීර කැප්පෙටිපොළ දිසාව අරගලයේ නායකයා විය.",
         topicCategory = "ඉතිහාසය - නිදහස් අරගල"
@@ -723,7 +658,7 @@ object TimedPastPaperRepository {
       ),
       PastPaperQuestion(
         id = 19,
-        questionText = "ලංකාවේ ප්‍රථම අග්‍රාමාත්‍යවරයා (First Prime Minister) ලෙස පත් වූයේ කවුරුන්ද?",
+        questionText = "ලංකාවේ ප්‍රථම අග්‍රාමාත්‍යවරයා ලෙස පත් වූයේ කවුරුන්ද?",
         options = listOf("ඩී.එස්. සේනානායක මැතිතුමා", "එස්.ඩබ්.ආර්.ඩී. බණ්ඩාරනායක මැතිතුමා", "ඩඩ්ලි සේනානායක මැතිතුමා", "ශ්‍රීමත් ජෝන් කොතලාවල"),
         correctOptionIndex = 0,
         explanationSinhala = "ජාතියේ පියා ලෙස විරුදාවලිය ලත් ඩී.එස්. සේනානායක මැතිතුමා නිදහස් ලංකාවේ මුල්ම අග්‍රාමාත්‍යවරයා විය.",
@@ -741,7 +676,7 @@ object TimedPastPaperRepository {
   }
 
   // ==============================================================================
-  // ☸️ BUDDHISM QUESTION POOL (Sutta, Vinaya, Sasana, History, Ethics)
+  // ☸️ BUDDHISM QUESTION POOL
   // ==============================================================================
   private fun getBuddhismQuestionPool(year: String): List<PastPaperQuestion> {
     return listOf(
@@ -803,7 +738,7 @@ object TimedPastPaperRepository {
       ),
       PastPaperQuestion(
         id = 8,
-        questionText = "බුදුදහමට අනුව 'කර්මය' (Kamma) ලෙස අර්ථ දක්වන්නේ කුමක්ද?",
+        questionText = "බුදුදහමට අනුව 'කර්මය' ලෙස අර්ථ දක්වන්නේ කුමක්ද?",
         options = listOf("දෛවය මඟින් ලියැවුණු ඉරණම", "චේතනාපූර්වකව කරන කුසල් හෝ අකුසල් ක්‍රියාව", "අහඹු සිදුවීම", "පෙර භවයේ දඬුවම පමණි"),
         correctOptionIndex = 1,
         explanationSinhala = "'චේතනාහං භික්ඛවේ කම්මං වදාමි' - චේතනාව මුල් කරගෙන සිතින්, කයින්, වචනයෙන් කරන ක්‍රියා කර්මය නම් වේ.",
@@ -829,13 +764,13 @@ object TimedPastPaperRepository {
   }
 
   // ==============================================================================
-  // 📚 SINHALA QUESTION POOL (Grammar, Sandhi, Samasa, Literature, Proverbs)
+  // 📚 SINHALA QUESTION POOL
   // ==============================================================================
   private fun getSinhalaQuestionPool(year: String): List<PastPaperQuestion> {
     return listOf(
       PastPaperQuestion(
         id = 1,
-        questionText = "සිංහල හෝඩියේ 'මූර්ධජ' (Cerebral) අක්ෂර යුගලයක් වන්නේ මින් කුමක්ද?",
+        questionText = "සිංහල හෝඩියේ 'මූර්ධජ' අක්ෂර යුගලයක් වන්නේ මින් කුමක්ද?",
         options = listOf("ණ, ළ", "න, ල", "ත, ද", "ප, බ"),
         correctOptionIndex = 0,
         explanationSinhala = "ණ සහ ළ මූර්ධජ අක්ෂර වන අතර න සහ ල දන්තජ අක්ෂර වේ.",
@@ -852,7 +787,7 @@ object TimedPastPaperRepository {
       PastPaperQuestion(
         id = 3,
         questionText = "'නොමඳ' යන්නෙහි සමාස නාමය කුමක්ද?",
-        options = listOf("තත්පුරුෂ සමාසය", "නඤ් තත්පුරුෂ සමාසය (Negative Compound)", "ද්වන්ද සමාසය", "ද්විගු සමාසය"),
+        options = listOf("තත්පුරුෂ සමාසය", "නඤ් තත්පුරුෂ සමාසය", "ද්වන්ද සමාසය", "ද්විගු සමාසය"),
         correctOptionIndex = 1,
         explanationSinhala = "නිශේධාර්ථය හැඟවීමට 'නො' හෝ 'අ' යෙදීමෙන් සෑදෙන සමාසය නඤ් තත්පුරුෂ සමාසයයි.",
         topicCategory = "සිංහල - සමාස"
@@ -876,7 +811,7 @@ object TimedPastPaperRepository {
       PastPaperQuestion(
         id = 6,
         questionText = "වාක්‍යයක උක්තය බහු වචන නම් ආඛ්‍යාතය (ක්‍රියා පදය) විය යුත්තේ කිනම් ආකාරයටද?",
-        options = listOf("ඒක වචන", "බහු වචන (Plural)", "අව්‍යය පදයක්", "කර්ම කාරක"),
+        options = listOf("ඒක වචන", "බහු වචන", "අව්‍යය පදයක්", "කර්ම කාරක"),
         correctOptionIndex = 1,
         explanationSinhala = "සිංහල ව්‍යාකරණ රීතියට අනුව උක්ත ආඛ්‍යාත පද ලිංග, වචන, පුරුෂ අනුව ගැලපිය යුතුය.",
         topicCategory = "සිංහල - වාක්‍ය රීති"
@@ -892,7 +827,7 @@ object TimedPastPaperRepository {
       PastPaperQuestion(
         id = 8,
         questionText = "'අහස උසට ගොඩනැගිලි' යන්නෙහි යෙදී ඇති උපමාලංකාරය කුමක්ද?",
-        options = listOf("අතිශයෝක්තිය (Hyperbole)", "රූපකය", "උත්ප්‍රේක්ෂාව", "ස්වභාවෝක්තිය"),
+        options = listOf("අතිශයෝක්තිය", "රූපකය", "උත්ප්‍රේක්ෂාව", "ස්වභාවෝක්තිය"),
         correctOptionIndex = 0,
         explanationSinhala = "යථාර්ථයට වඩා අතිශයෝක්තියෙන් යුතුව උස දැක්වීම අතිශයෝක්ති අලංකාරයයි.",
         topicCategory = "සිංහල - කාව්‍යාලංකාර"
@@ -917,7 +852,7 @@ object TimedPastPaperRepository {
   }
 
   // ==============================================================================
-  // 📐 MATHEMATICS QUESTION POOL (Arithmetic, Algebra, Geometry, Stats)
+  // 📐 MATHEMATICS QUESTION POOL
   // ==============================================================================
   private fun getMathQuestionPool(year: String): List<PastPaperQuestion> {
     return listOf(
@@ -931,7 +866,7 @@ object TimedPastPaperRepository {
       ),
       PastPaperQuestion(
         id = 2,
-        questionText = "අරය 7 cm වූ වෘත්තයක පරිධිය (Circumference) කොපමණද? (π = 22/7)",
+        questionText = "අරය 7 cm වූ වෘත්තයක පරිධිය කොපමණද? (π = 22/7)",
         options = listOf("22 cm", "44 cm", "154 cm", "88 cm"),
         correctOptionIndex = 1,
         explanationSinhala = "පරිධිය C = 2πr = 2 × (22/7) × 7 = 44 cm.",
@@ -947,7 +882,7 @@ object TimedPastPaperRepository {
       ),
       PastPaperQuestion(
         id = 4,
-        questionText = "සාධාරණ දාදු කැටයක් උඩ දැමූ විට ඉරට්ටේ සංඛ්‍යාවක් ලැබීමේ සම්භාවිතාව (Probability) කීයද?",
+        questionText = "සාධාරණ දාදු කැටයක් උඩ දැමූ විට ඉරට්ටේ සංඛ්‍යාවක් ලැබීමේ සම්භාවිතාව කීයද?",
         options = listOf("1/6", "1/2 (3/6)", "1/3", "2/3"),
         correctOptionIndex = 1,
         explanationSinhala = "නියැදි අවකාශය {1, 2, 3, 4, 5, 6}. ඉරට්ටේ සංඛ්‍යා {2, 4, 6} (අවස්ථා 3). P = 3/6 = 1/2.",
@@ -972,9 +907,9 @@ object TimedPastPaperRepository {
       PastPaperQuestion(
         id = 7,
         questionText = "x² - 9 හි සාධක මොනවාද?",
-        options = listOf("(x - 3)(x - 3)", "(x - 3)(x + 3)", "(x + 9)(x - 1)", "(x - 9)(x + 9)"),
+        options = listOf("(x - 3)(x - 3)", "(x - 3)", "(x - 1)", "(x - 9)"),
         correctOptionIndex = 1,
-        explanationSinhala = "වර්ග දෙකක අන්තරය සූත්‍රය a² - b² = (a - b)(a + b) අනුව (x - 3)(x + 3) වේ.",
+        explanationSinhala = "වර්ග දෙකක අන්තරය සූත්‍රය a² - b² = (a - b) අනුව (x - 3) වේ.",
         topicCategory = "ගණිතය - සාධක"
       ),
       PastPaperQuestion(
@@ -987,7 +922,7 @@ object TimedPastPaperRepository {
       ),
       PastPaperQuestion(
         id = 9,
-        questionText = "දත්ත සමූහයක 2, 4, 4, 5, 7, 9 නම් එහි මාතය (Mode) කුමක්ද?",
+        questionText = "දත්ත සමූහයක 2, 4, 4, 5, 7, 9 නම් එහි මාතය කුමක්ද?",
         options = listOf("4", "5", "5.1", "7"),
         correctOptionIndex = 0,
         explanationSinhala = "මාතය යනු වැඩිම වාර ගණනක් පුනරාවර්තනය වන අගයයි. මෙහි 4 දෙවරක් යෙදී ඇත.",
@@ -1005,7 +940,7 @@ object TimedPastPaperRepository {
   }
 
   // ==============================================================================
-  // 🔤 ENGLISH QUESTION POOL (Grammar, Vocabulary, Tenses, Prepositions)
+  // 🔤 ENGLISH QUESTION POOL
   // ==============================================================================
   private fun getEnglishQuestionPool(year: String): List<PastPaperQuestion> {
     return listOf(
@@ -1014,7 +949,7 @@ object TimedPastPaperRepository {
         questionText = "Choose the correct verb form: 'She ________ to school every morning by bus.'",
         options = listOf("go", "goes", "going", "gone"),
         correctOptionIndex = 1,
-        explanationSinhala = "තෙවන පුරුෂ ඒක වචන කර්තෘ 'She' සඳහා Simple Present Tense හිදී ක්‍රියා පදයට -es එකතු වේ (goes).",
+        explanationSinhala = "තෙවන පුරුෂ ඒක වචන කර්තෘ 'She' සඳහා Simple Present Tense හිදී ක්‍රියා පදයට -es එකතු වේ.",
         topicCategory = "English - Subject-Verb Agreement"
       ),
       PastPaperQuestion(
@@ -1022,12 +957,12 @@ object TimedPastPaperRepository {
         questionText = "Select the appropriate preposition: 'He was born ________ the 14th of August.'",
         options = listOf("in", "on", "at", "by"),
         correctOptionIndex = 1,
-        explanationSinhala = "නිශ්චිත දිනයක් (Dates and days) සඳහන් කරන විට 'on' නිපාතය භාවිතා කරයි.",
+        explanationSinhala = "නිශ්චිත දිනයක් සඳහන් කරන විට 'on' නිපාතය භාවිතා කරයි.",
         topicCategory = "English - Prepositions"
       ),
       PastPaperQuestion(
         id = 3,
-        questionText = "What is the opposite (antonym) of the word 'ANCIENT'?",
+        questionText = "What is the opposite of the word 'ANCIENT'?",
         options = listOf("Old", "Modern", "Historic", "Antique"),
         correctOptionIndex = 1,
         explanationSinhala = "'Ancient' යනු පුරාණ වන අතර එහි විරුද්ධ පදය 'Modern' (නූතන) වේ.",
@@ -1038,7 +973,7 @@ object TimedPastPaperRepository {
         questionText = "Convert to passive voice: 'Kamal wrote a letter.'",
         options = listOf("A letter is written by Kamal.", "A letter was written by Kamal.", "Kamal was written by a letter.", "A letter had written by Kamal."),
         correctOptionIndex = 1,
-        explanationSinhala = "Past simple හිදී Passive voice සෑදෙන්නේ Object + was/were + Past Participle (was written) ආකෘතියෙනි.",
+        explanationSinhala = "Past simple හිදී Passive voice සෑදෙන්නේ Object + was/were + Past Participle ආකෘතියෙනි.",
         topicCategory = "English - Passive Voice"
       ),
       PastPaperQuestion(
@@ -1046,7 +981,7 @@ object TimedPastPaperRepository {
         questionText = "Fill in the blank: 'If it rains tomorrow, we ________ at home.'",
         options = listOf("stayed", "will stay", "would stay", "staying"),
         correctOptionIndex = 1,
-        explanationSinhala = "First Conditional വാක්‍යයක If clause එක Present Tense නම් Main clause එක will + base verb (will stay) වේ.",
+        explanationSinhala = "First Conditional വാක්‍යයක If clause එක Present Tense නම් Main clause එක will + base verb වේ.",
         topicCategory = "English - Conditionals"
       ),
       PastPaperQuestion(
@@ -1054,7 +989,7 @@ object TimedPastPaperRepository {
         questionText = "Choose the correctly spelled word:",
         options = listOf("Occassion", "Occasion", "Ocasion", "Occation"),
         correctOptionIndex = 1,
-        explanationSinhala = "නිවැරදි අක්ෂර වින්‍යාසය 'Occasion' (දෙවරක් c, එක්වරක් s) වේ.",
+        explanationSinhala = "නිවැරදි අක්ෂර වින්‍යාසය 'Occasion' වේ.",
         topicCategory = "English - Spelling"
       ),
       PastPaperQuestion(
@@ -1062,7 +997,7 @@ object TimedPastPaperRepository {
         questionText = "Which relative pronoun fits best: 'The doctor ________ treated my father is very kind.'",
         options = listOf("which", "who", "whose", "where"),
         correctOptionIndex = 1,
-        explanationSinhala = "මිනිසුන් (People) හැඳින්වීම සඳහා 'who' සර්වනාමය යොදයි.",
+        explanationSinhala = "මිනිසුන් හැඳින්වීම සඳහා 'who' සර්වනාමය යොදයි.",
         topicCategory = "English - Relative Pronouns"
       ),
       PastPaperQuestion(
@@ -1070,7 +1005,7 @@ object TimedPastPaperRepository {
         questionText = "Identify the meaning of the idiom: 'Once in a blue moon'",
         options = listOf("Frequently", "Very rarely", "Every night", "Never"),
         correctOptionIndex = 1,
-        explanationSinhala = "'Once in a blue moon' යන්නෙන් ඉතා කලාතුරකින් සිදුවන දෙයක් (Very rarely) අදහස් වේ.",
+        explanationSinhala = "'Once in a blue moon' යන්නෙන් ඉතා කලාතුරකින් සිදුවන දෙයක් අදහස් වේ.",
         topicCategory = "English - Idioms"
       ),
       PastPaperQuestion(

@@ -6,6 +6,6 @@ package com.example
  */
 object HealthGrade10QuestionBank {
   fun getQuestion(term: Int, paperIdx: Int, qNum: Int): MockExamQuestion {
-    return HealthLiveExamQuestionBank.getQuestion("10", term, paperIdx, qNum)
+    return HealthLiveExamQuestionBank.getLiveExamQuestion("10", term, paperIdx, qNum)
   }
 }

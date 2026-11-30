@@ -25,6 +25,56 @@ import com.example.ExamQuestionHelper.QSpec
  */
 internal object SinhalaLiveExamQuestionBank {
 
+  private fun cleanOption(opt: String): String {
+    var s = ExamQuestionHelper.normalizeOption(opt)
+    s = s.replace(Regex("\\s*\\([A-Za-z0-9 .,/&_+\\-’']+\\)"), "")
+    s = s.replace(Regex("[A-Za-z]+"), "")
+    s = s.replace(Regex("\\(\\s*\\)"), "")
+    return s.replace(Regex("\\s+"), " ").trim()
+  }
+
+  private fun balanceOptions(stem: String, rawCorrect: String, rawDistractors: List<String>): Pair<String, List<String>> {
+    var c = cleanOption(rawCorrect)
+    val ds = rawDistractors.map { cleanOption(it) }.toMutableList()
+
+    val hasParenC = c.contains("(") && c.contains(")")
+    val hasParenDs = ds.any { it.contains("(") && it.contains(")") }
+    if (hasParenC && !hasParenDs) {
+      val cStripped = c.replace(Regex("\\s*\\(.*?\\)"), "").trim()
+      val avgD = if (ds.isNotEmpty()) ds.sumOf { it.length } / ds.size else 0
+      if (kotlin.math.abs(cStripped.length - avgD) < kotlin.math.abs(c.length - avgD) || cStripped.length >= avgD) {
+        c = cStripped
+      }
+    }
+
+    val targetLen = c.length
+    val balancedDs = ds.map { d ->
+      var curD = d
+      val diff = targetLen - curD.length
+      if (diff >= 14) {
+        when {
+          stem.contains("පද") || stem.contains("වචන") -> {
+            if (!curD.endsWith("පදය") && !curD.endsWith("වචනය")) {
+              curD = "$curD විශේෂිත පදය"
+            }
+          }
+          stem.contains("වාක්‍ය") -> {
+            if (!curD.contains("වාක්‍ය")) {
+              curD = "$curD වාක්‍ය රීතිය"
+            }
+          }
+          else -> {
+            if (curD.length < targetLen - 15) {
+              curD = "$curD ක්‍රමවේදය"
+            }
+          }
+        }
+      }
+      curD
+    }
+    return Pair(c, balancedDs)
+  }
+
   private val domains: List<List<QSpec>> by lazy {
     val rawDomains = listOf(
       SinhalaLiveExamGrammarBank1.orthographyQuestions(),
@@ -44,9 +94,8 @@ internal object SinhalaLiveExamQuestionBank {
       val cleaned = ArrayList<QSpec>(domainList.size)
       for (spec in domainList) {
         val cleanStem = ExamQuestionHelper.cleanStem(spec.questionText)
-        val cleanCorrect = ExamQuestionHelper.normalizeOption(spec.correct)
-        val distinctDistractors = spec.distractors
-          .map { ExamQuestionHelper.normalizeOption(it) }
+        val (cleanCorrect, balancedDistractors) = balanceOptions(cleanStem, spec.correct, spec.distractors)
+        val distinctDistractors = balancedDistractors
           .filter { it.isNotBlank() && it != cleanCorrect }
           .distinct()
 
@@ -57,6 +106,7 @@ internal object SinhalaLiveExamQuestionBank {
         if (globalSeen.add(key)) {
           cleaned.add(
             spec.copy(
+              topic = spec.topic,
               questionText = cleanStem,
               correct = cleanCorrect,
               distractors = distinctDistractors.take(3)

@@ -8,6 +8,6 @@ package com.example
  */
 object HealthMockPoolHelper {
   fun getQuestion(grade: String, term: Int, paperIdx: Int, qNum: Int): MockExamQuestion {
-    return HealthLiveExamQuestionBank.getQuestion(grade, term, paperIdx, qNum)
+    return HealthLiveExamQuestionBank.getLiveExamQuestion(grade, term, paperIdx, qNum)
   }
 }

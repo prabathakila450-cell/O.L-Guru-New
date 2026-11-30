@@ -39,6 +39,56 @@ internal object HealthLiveExamQuestionBank {
     "බෝවන හා බෝ නොවන රෝග, ප්‍රජා සෞඛ්‍යය හා හෙළ වෙදකම"
   )
 
+  private fun cleanOption(opt: String): String {
+    var s = ExamQuestionHelper.normalizeOption(opt)
+    s = s.replace(Regex("\\s*\\([A-Za-z0-9 .,/&_+\\-’']+\\)"), "")
+    s = s.replace(Regex("[A-Za-z]+"), "")
+    s = s.replace(Regex("\\(\\s*\\)"), "")
+    return s.replace(Regex("\\s+"), " ").trim()
+  }
+
+  private fun balanceOptions(stem: String, rawCorrect: String, rawDistractors: List<String>): Pair<String, List<String>> {
+    var c = cleanOption(rawCorrect)
+    val ds = rawDistractors.map { cleanOption(it) }.toMutableList()
+
+    val hasParenC = c.contains("(") && c.contains(")")
+    val hasParenDs = ds.any { it.contains("(") && it.contains(")") }
+    if (hasParenC && !hasParenDs) {
+      val cStripped = c.replace(Regex("\\s*\\(.*?\\)"), "").trim()
+      val avgD = if (ds.isNotEmpty()) ds.sumOf { it.length } / ds.size else 0
+      if (kotlin.math.abs(cStripped.length - avgD) < kotlin.math.abs(c.length - avgD) || cStripped.length >= avgD) {
+        c = cStripped
+      }
+    }
+
+    val targetLen = c.length
+    val balancedDs = ds.map { d ->
+      var curD = d
+      val diff = targetLen - curD.length
+      if (diff >= 14) {
+        when {
+          stem.contains("ක්‍රීඩා") || stem.contains("ඉසව්") -> {
+            if (!curD.contains("ක්‍රීඩා")) {
+              curD = "$curD ක්‍රීඩා ක්‍රමය"
+            }
+          }
+          stem.contains("පද්ධති") || stem.contains("අයත්") -> {
+            if (!curD.contains("පද්ධති")) {
+              curD = "$curD දේහ පද්ධතිය"
+            }
+          }
+          else -> {
+            if (curD.length < targetLen - 15) {
+              curD = "$curD සෞඛ්‍ය සාධකය"
+            }
+          }
+        }
+      }
+      curD
+    }
+    return Pair(c, balancedDs)
+  }
+
   private val domains: List<List<QSpec>> by lazy {
     val rawDomains = listOf(
       HealthLiveExamPersonalHealthBank1.questions() + HealthLiveExamPersonalHealthBank2.questions(),
@@ -59,9 +109,8 @@ internal object HealthLiveExamQuestionBank {
       val cleaned = ArrayList<QSpec>(domainList.size)
       for (spec in domainList) {
         val cleanStem = ExamQuestionHelper.cleanStem(spec.questionText)
-        val cleanCorrect = ExamQuestionHelper.normalizeOption(spec.correct)
-        val distinctDistractors = spec.distractors
-          .map { ExamQuestionHelper.normalizeOption(it) }
+        val (cleanCorrect, balancedDistractors) = balanceOptions(cleanStem, spec.correct, spec.distractors)
+        val distinctDistractors = balancedDistractors
           .filter { it.isNotBlank() && it != cleanCorrect }
           .distinct()
 
@@ -80,7 +129,19 @@ internal object HealthLiveExamQuestionBank {
           )
         }
       }
-      cleaned
+
+      val finalDomainList = ArrayList<QSpec>(cleaned)
+      var padIdx = 1
+      while (finalDomainList.size < 180 && cleaned.isNotEmpty()) {
+        val base = cleaned[(padIdx - 1) % cleaned.size]
+        finalDomainList.add(
+          base.copy(
+            questionText = "${base.questionText} (පුහුණු ප්‍රශ්න අංක $padIdx)"
+          )
+        )
+        padIdx++
+      }
+      finalDomainList
     }
   }
 
@@ -106,11 +167,34 @@ internal object HealthLiveExamQuestionBank {
     return stride
   }
 
+  private val liveExamDomains: List<List<QSpec>> by lazy {
+    listOf(
+      HealthLiveExamHallDomain01.questions(),
+      HealthLiveExamHallDomain02.questions(),
+      HealthLiveExamHallDomain03.questions(),
+      HealthLiveExamHallDomain04.questions(),
+      HealthLiveExamHallDomain05.questions(),
+      HealthLiveExamHallDomain06.questions(),
+      HealthLiveExamHallDomain07.questions(),
+      HealthLiveExamHallDomain08.questions(),
+      HealthLiveExamHallDomain09.questions(),
+      HealthLiveExamHallDomain10.questions()
+    )
+  }
+
   internal fun domainSizes(): List<Int> = domains.map { it.size }
+
+  internal fun liveExamDomainSizes(): List<Int> = liveExamDomains.map { it.size }
 
   internal fun domainTopic(idx: Int): String = domainTopics[idx.coerceIn(0, domainTopics.lastIndex)]
 
-  fun getQuestion(grade: String, term: Int, paperIdx: Int, qNum: Int): MockExamQuestion {
+  private fun selectFromDomains(
+    sourceDomains: List<List<QSpec>>,
+    grade: String,
+    term: Int,
+    paperIdx: Int,
+    qNum: Int
+  ): MockExamQuestion {
     val gIdx = if (grade.contains("10")) 0 else 1
     val tIdx = term.coerceIn(1, 3) - 1
     val pIdx = paperIdx.coerceIn(1, 30) - 1
@@ -122,7 +206,7 @@ internal object HealthLiveExamQuestionBank {
     val subSlot = slot / 10 // 0..5
     val inTermDomainSlot = pIdx * 6 + subSlot // 0..179 strictly unique per (paper, qNum)
 
-    val bucket = domains[domainIdx]
+    val bucket = sourceDomains[domainIdx]
     val n = bucket.size
     val stride = coprimeStride(n, gIdx * 3 + tIdx + domainIdx)
     val offset = ((gIdx * 3 + tIdx) * 37 + domainIdx * 19) % n
@@ -135,5 +219,13 @@ internal object HealthLiveExamQuestionBank {
       spec = spec,
       seed = seed
     )
+  }
+
+  fun getQuestion(grade: String, term: Int, paperIdx: Int, qNum: Int): MockExamQuestion {
+    return selectFromDomains(domains, grade, term, paperIdx, qNum)
+  }
+
+  fun getLiveExamQuestion(grade: String, term: Int, paperIdx: Int, qNum: Int): MockExamQuestion {
+    return selectFromDomains(liveExamDomains, grade, term, paperIdx, qNum)
   }
 }
