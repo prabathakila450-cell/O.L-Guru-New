@@ -97,7 +97,7 @@ object MockExamDataBank {
           grade = cleanGrade,
           term = termNumber,
           paperNumber = paperIdx,
-          durationMinutes = 60,
+          durationMinutes = 90,
           totalQuestions = 60,
           syllabusCoverageSummary = syllabusSummary,
           questions = questions,

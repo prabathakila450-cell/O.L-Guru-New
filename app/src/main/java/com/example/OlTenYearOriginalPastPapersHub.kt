@@ -391,7 +391,7 @@ fun OlTenYearOriginalPastPapersHubScreen(
   // Part I Live Exam Engine State
   var isExamRunning by remember { mutableStateOf(false) }
   var isExamFinished by remember { mutableStateOf(false) }
-  var remainingSeconds by remember { mutableIntStateOf(60 * 60) } // 60 minutes countdown
+  var remainingSeconds by remember { mutableIntStateOf(90 * 60) } // 90 minutes countdown
   val studentAnswers = remember { mutableStateMapOf<Int, Int>() } // questionNumber -> selectedOptionIndex
   val submittedAnswers = remember { mutableStateMapOf<Int, Boolean>() }
   var activeReviewFilter by remember { mutableStateOf("ALL") } // ALL, WRONG, CORRECT
@@ -416,7 +416,7 @@ fun OlTenYearOriginalPastPapersHubScreen(
   LaunchedEffect(selectedSubjectName, selectedYear) {
     isExamRunning = false
     isExamFinished = false
-    remainingSeconds = 60 * 60
+    remainingSeconds = 90 * 60
     studentAnswers.clear()
     submittedAnswers.clear()
   }
@@ -679,7 +679,7 @@ fun OlTenYearOriginalPastPapersHubScreen(
                 Button(
                   onClick = {
                     isExamRunning = true
-                    remainingSeconds = 60 * 60
+                    remainingSeconds = 90 * 60
                   },
                   colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF047857)),
                   shape = RoundedCornerShape(6.dp),
@@ -707,7 +707,7 @@ fun OlTenYearOriginalPastPapersHubScreen(
                     studentAnswers.clear()
                     isExamRunning = false
                     isExamFinished = false
-                    remainingSeconds = 60 * 60
+                    remainingSeconds = 90 * 60
                   },
                   colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF38BDF8)),
                   border = BorderStroke(1.dp, Color(0xFF38BDF8)),

@@ -1805,7 +1805,7 @@ fun TimedPastPaperSimulatorScreen(
 
   var selectedYear by remember { mutableStateOf("2023") }
   var selectedSubject by remember { mutableStateOf("විද්‍යාව (Science)") }
-  var examDurationMinutes by remember { mutableIntStateOf(60) } // Default 60 Minutes as requested
+  var examDurationMinutes by remember { mutableIntStateOf(90) } // Default 90 Minutes as requested
   var yearFilter by remember { mutableStateOf("ALL") } // ALL, COMPLETED, UNATTEMPTED
   var historyScopeSubjectOnly by remember { mutableStateOf(false) }
   var showHistoryDialog by remember { mutableStateOf(false) }
@@ -1819,7 +1819,7 @@ fun TimedPastPaperSimulatorScreen(
   var examSessionNonce by remember { mutableIntStateOf(0) }
   var currentQuestionIndex by remember { mutableIntStateOf(0) }
   val studentAnswers = remember { mutableStateMapOf<Int, Int>() } // questionId -> optionIndex
-  var remainingSeconds by remember { mutableIntStateOf(60 * 60) } // 60 minutes = 3600 seconds
+  var remainingSeconds by remember { mutableIntStateOf(90 * 60) } // 90 minutes = 5400 seconds
 
   // Fetch exactly 60 questions for the selected subject and year, strictly interleaved across diverse topics
   val examQuestions = remember(selectedSubject, selectedYear) {
@@ -1831,11 +1831,12 @@ fun TimedPastPaperSimulatorScreen(
     return timedProgressMap.containsKey(key) || completedTimedPapers[key] == true
   }
 
-  fun startFreshExam(targetSubject: String, targetYear: String, durationMins: Int) {
+  fun startFreshExam(targetSubject: String, targetYear: String, durationMins: Int = 90) {
     selectedSubject = targetSubject
     selectedYear = targetYear
-    examDurationMinutes = durationMins
-    remainingSeconds = durationMins * 60
+    val effectiveDuration = if (durationMins == 45) 45 else 90
+    examDurationMinutes = effectiveDuration
+    remainingSeconds = effectiveDuration * 60
     studentAnswers.clear()
     currentQuestionIndex = 0
     isReviewMode = false
@@ -2313,8 +2314,8 @@ fun TimedPastPaperSimulatorScreen(
               Text("කාල සීමාව (Exam Duration):", color = Color(0xFFBAE6FD), fontSize = 11.5.sp)
               Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
-                  selected = examDurationMinutes == 60,
-                  onClick = { examDurationMinutes = 60 },
+                  selected = examDurationMinutes == 90,
+                  onClick = { examDurationMinutes = 90 },
                   colors = FilterChipDefaults.filterChipColors(
                     containerColor = Color(0xFF0F172A),
                     labelColor = Color(0xFFE2E8F0),
@@ -2324,7 +2325,7 @@ fun TimedPastPaperSimulatorScreen(
                   modifier = Modifier
                     .defaultMinSize(minHeight = 48.dp)
                     .testTag("timed_duration_60_chip"),
-                  label = { Text("🏛️ 60 Min Standard (ප්‍රශ්න 60)", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                  label = { Text("🏛️ 90 Min Standard (ප්‍රශ්න 60)", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                 )
                 FilterChip(
                   selected = examDurationMinutes == 45,
