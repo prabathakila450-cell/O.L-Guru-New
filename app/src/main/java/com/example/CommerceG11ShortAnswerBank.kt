@@ -27,7 +27,8 @@ object CommerceG11ShortAnswerBank {
     val questions: List<ShortAnswerQuestion> =
         CommerceG11ShortAnswerSets1To10.questions +
         CommerceG11ShortAnswerSets6To10.questions +
-        CommerceG11ShortAnswerSets11To20.questions
+        CommerceG11ShortAnswerSets11To20.questions +
+        CommerceG11ShortAnswerSets14To20.questions
 
     fun getSets(): List<QuestionSetInfo> = setsList
 

@@ -2526,7 +2526,9 @@ fun ActiveMockExamSession(
     ) { padding ->
       if (activeTab == 0) {
         // SINGLE QUESTION + OMR BUBBLE BAR
-        val q = exam.questions[currentQuestionIndex]
+        val isAgriExam = exam.subject.contains("කෘෂි")
+        val safeIndex = currentQuestionIndex.coerceIn(0, (exam.questions.size - 1).coerceAtLeast(0))
+        val q = exam.questions[safeIndex]
         val selectedBubble = answersMap[q.id]
         val isFlagged = flaggedQuestions.contains(q.id)
 
@@ -2544,7 +2546,7 @@ fun ActiveMockExamSession(
           verticalArrangement = Arrangement.spacedBy(if (isCompact) 6.dp else 10.dp)
         ) {
           // Question Header & Flag Toggle
-          item {
+          item(key = if (isAgriExam) "agri_header_${q.id}" else null) {
             Row(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.SpaceBetween,
@@ -2555,7 +2557,7 @@ fun ActiveMockExamSession(
                 color = Color(0xFFE2E8F0)
               ) {
                 Text(
-                  text = "ප්‍රශ්නය ${currentQuestionIndex + 1} / ${exam.questions.size}",
+                  text = "ප්‍රශ්නය ${safeIndex + 1} / ${exam.questions.size}",
                   fontWeight = FontWeight.Bold,
                   fontSize = if (isCompact) 9.5.sp else 11.sp,
                   color = NeutralDark,
@@ -2593,7 +2595,8 @@ fun ActiveMockExamSession(
           }
 
           // Question Card
-          item {
+          item(key = if (isAgriExam) "agri_card_${q.id}" else null) {
+            val activeSelection = if (isAgriExam) answersMap[q.id] else selectedBubble
             Card(
               shape = RoundedCornerShape(12.dp),
               colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -2614,7 +2617,7 @@ fun ActiveMockExamSession(
 
                 q.options.forEachIndexed { optIdx, optText ->
                   val bubbleNum = optIdx + 1
-                  val isSelected = selectedBubble == bubbleNum
+                  val isSelected = activeSelection == bubbleNum
 
                   Surface(
                     onClick = {
@@ -2668,7 +2671,8 @@ fun ActiveMockExamSession(
           }
 
           // Fast OMR Bubble Strip at the bottom
-          item {
+          item(key = if (isAgriExam) "agri_omr_${q.id}" else null) {
+            val activeSelection = if (isAgriExam) answersMap[q.id] else selectedBubble
             Card(
               shape = RoundedCornerShape(10.dp),
               colors = CardDefaults.cardColors(containerColor = Color(0xFFF1F5F9)),
@@ -2684,7 +2688,7 @@ fun ActiveMockExamSession(
                 Text("OMR පිළිතුරු තේරීම:", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = NeutralDark)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                   (1..4).forEach { bNum ->
-                    val isSelected = selectedBubble == bNum
+                    val isSelected = activeSelection == bNum
                     Box(
                       modifier = Modifier
                         .size(30.dp)
@@ -2737,7 +2741,10 @@ fun ActiveMockExamSession(
             }
           }
 
-          itemsIndexed(exam.questions) { idx, q ->
+          itemsIndexed(
+            items = exam.questions,
+            key = if (exam.subject.contains("කෘෂි")) { idx, q -> "${idx}_${q.id}" } else null
+          ) { idx, q ->
             val selected = answersMap[q.id]
             val isFlagged = flaggedQuestions.contains(q.id)
 

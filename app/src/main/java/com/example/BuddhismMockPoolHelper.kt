@@ -59,9 +59,7 @@ object BuddhismMockPoolHelper {
             }
           }
           else -> {
-            if (curD.length < targetLen - 15) {
-              curD = "$curD ධර්ම කරුණ"
-            }
+            // ZERO unnatural appended words like ධර්ම කරුණ
           }
         }
       }

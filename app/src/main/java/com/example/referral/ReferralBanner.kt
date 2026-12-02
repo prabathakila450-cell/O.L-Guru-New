@@ -79,11 +79,17 @@ fun ReferralBanner(modifier: Modifier = Modifier) {
                 context.startActivity(Intent.createChooser(intent, "ඇප් එක ශෙයා කරන්න (Share App)"))
             }
         } catch (e: Exception) {
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, shareText)
+            runCatching {
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, shareText)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val chooser = Intent.createChooser(intent, "Share via $appName").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(chooser)
             }
-            context.startActivity(Intent.createChooser(intent, "Share via $appName"))
         }
 
         scope.launch {
@@ -129,8 +135,8 @@ fun ReferralBanner(modifier: Modifier = Modifier) {
                 progress = { (progress / 100.0).toFloat().coerceIn(0f, 1f) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(6.dp)
                     .padding(vertical = 6.dp)
+                    .height(6.dp)
                     .clip(RoundedCornerShape(3.dp)),
                 color = Color(0xFF10B981),
                 trackColor = Color(0xFF334155)

@@ -212,7 +212,7 @@ object SubjectMasterIctFull {
           SubjectFactPoint(4, "ශීර්ෂ ටැග් 6 (Heading Tags: <h1> සිට <h6>)", "<h1> විශාලතම සහ ප්‍රධානම ශීර්ෂය වන අතර <h6> කුඩාම ශීර්ෂයයි.", "අන්තර්ගතයේ ධූරාවලිය සහ SEO සඳහා නිවැරදිව ශීර්ෂ ටැග් යෙදිය යුතුය."),
           SubjectFactPoint(5, "ඡේද සහ පේළි කඩන ටැග්: <p>, <br>, <hr>", "<p> ඡේදයක් අරඹයි (ඉහළින් සහ පහළින් ඉඩ තබයි). <br> පේළියක් කඩා නව පේළියකට යයි. <hr> තිරස් රේඛාවක් අඳියි.", "<br> සහ <hr> හිස් ටැග් වේ."),
           SubjectFactPoint(6, "පාඨ හැඩසවිකරණ ටැග් (Formatting Tags)", "<b> හෝ <strong> (තදකුරු - Bold), <i> හෝ <em> (ඇලකුරු - Italic), <u> (යටින් ඉරි - Underline), <mark> (උද්දීපනය), <small> (කුඩා අකුරු).", "<strong> සහ <em> අර්ථකථනමය වැදගත්කමක් (Semantic) ලබාදෙයි."),
-          SubjectFactPoint(7, "උඩුලකුණු සහ යටිකුරු: <sup> සහ <sub>", "x² ලිවීමට: x<sup>2</sup>. H₂O ලිවීමට: H<sub>2</sub>O.", "විභාග ප්‍රශ්න පත්‍රයේ නිතරම අසන සුලබ HTML ප්‍රශ්නයකි."),
+          SubjectFactPoint(7, "උඩුලකුණු සහ යටිකුරු ටැග්", "x² ලිවීමට sup ටැගය ද, H₂O ලිවීමට sub ටැගය ද යොදාගනී.", "විභාග ප්‍රශ්න පත්‍රයේ නිතරම අසන සුලබ HTML ප්‍රශ්නයකි."),
           SubjectFactPoint(8, "පිළිවෙළක් රහිත ලැයිස්තු (Unordered List: <ul>)", "බුලට් (Bullets) සහිත ලැයිස්තුවකි. එක් එක් අයිතමය <li> (List Item) ටැගය තුළ ලියයි. type ගුණාංගය: disc, circle, square.", "<ul><li>Tea</li><li>Coffee</li></ul>."),
           SubjectFactPoint(9, "පිළිවෙළක් සහිත ලැයිස්තු (Ordered List: <ol>)", "අංකනය කළ ලැයිස්තුවකි. type ගුණාංගය: '1', 'A', 'a', 'I', 'i'. start ගුණාංගයෙන් ආරම්භක අංකය නියම කළ හැක.", "<ol start='5'><li>Step 5</li></ol>."),
           SubjectFactPoint(10, "හයිපර්ලින්ක් (Hyperlinks: <a> ඇන්කර් ටැගය)", "<a href='https://www.google.com' target='_blank'>Visit Google</a>.", "href යනු ගමනාන්ත URL ලිපිනයයි. target='_blank' මඟින් නව ටැබයක පිටුව විවෘත කරයි."),

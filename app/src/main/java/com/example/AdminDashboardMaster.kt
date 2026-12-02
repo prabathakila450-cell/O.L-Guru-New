@@ -696,7 +696,7 @@ private fun UserManagementSection(
         // Priority 1: Within each group, newest request timestamp first
         { user -> -(user.requestTimestamp ?: 0L) }
       )
-    )
+    ).distinctBy { "${CloudAuthManager.normalizePhoneKey(it.usernameOrPhone)}_${it.id}" }
   }
 
   LazyColumn(

@@ -10,5 +10,8 @@ service cloud.firestore {
     match /trial_devices/{deviceId} {
       allow read, write: if true;
     }
+    match /referrals/{deviceId} {
+      allow read, write: if true;
+    }
   }
 }

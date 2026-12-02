@@ -39,21 +39,24 @@ internal object HistoryLiveExamQuestionBank {
     "නූතන ආණ්ඩුක්‍රම ප්‍රතිසංස්කරණ, නිදහස හා ලෝක යුද්ධ"
   )
 
+  private val badSuffixes = listOf("සාධකය", "සම්මුතිය", "ප්‍රදේශය", "ප්රදේශය", "ප්‍රභූවරයා", "ප්රහුවරයා", "පාලකයා")
+  private val validTreaties = setOf("මල්වාන සම්මුතිය", "සමාජ සම්මුතිය", "ජිනීවා සම්මුතිය", "වියානා සම්මුතිය", "අත්ලාන්තික් සම්මුතිය", "කඳවුරු සම්මුතිය", "කොළඹ සම්මුතිය")
+
   private fun cleanOption(opt: String): String {
     var s = ExamQuestionHelper.normalizeOption(opt)
-    s = s.replace("LSSP", "සමසමාජ")
-      .replace("°C", " සෙල්සියස් අංශක")
-      .replace("VOC", "ලන්දේසි පෙරදිග වෙළඳ සමාගම")
-      .replace("EIC", "ඉංග්‍රීසි පෙරදිග වෙළඳ සමාගම")
-      .replace("BBC", "බ්‍රිතාන්‍ය විකාශන සංස්ථාව")
-      .replace("CFA", "සටන් විරාම ගිවිසුම")
-      .replace("GG.", "")
-    s = s.replace(Regex("\\s*\\([A-Za-z0-9 .,/&_+\\-’']+\\)"), "")
-    s = s.replace(Regex("\\([A-Za-z0-9 .,&_\\-’']+\\s*[/–-]\\s*([^)]+)\\)"), "($1)")
-    s = s.replace(Regex("\\(([^)]+)\\s*[/–-]\\s*[A-Za-z0-9 .,&_\\-’']+\\)"), "($1)")
+    s = s.replace(Regex("\\s*\\([^)]*\\)"), "")
     s = s.replace(Regex("[A-Za-z]+"), "")
     s = s.replace(Regex("\\(\\s*\\)"), "")
-    return s.replace(Regex("\\s+"), " ").trim()
+    var normalized = s.replace(Regex("\\s+"), " ").trim()
+
+    val words = normalized.split(Regex("\\s+")).filter { it.isNotBlank() }
+    val cleanedWords = mutableListOf<String>()
+    for (w in words) {
+      if (cleanedWords.isEmpty() || cleanedWords.last() != w || w in listOf("ජී.", "ඩබ්ලිව්.", "එෆ්.", "එච්.", "ඩී.")) {
+        cleanedWords.add(w)
+      }
+    }
+    return cleanedWords.joinToString(" ").trim()
   }
 
   private fun balanceOptions(stem: String, rawCorrect: String, rawDistractors: List<String>): Pair<String, List<String>> {
@@ -70,66 +73,7 @@ internal object HistoryLiveExamQuestionBank {
       }
     }
 
-    val targetLen = c.length
-    val balancedDs = ds.map { d ->
-      var curD = d
-      val diff = targetLen - curD.length
-      if (diff >= 14) {
-        when {
-          stem.contains("රජ") || stem.contains("පාලක") -> {
-            if (!curD.contains("රජ") && !curD.contains("පාලක") && !curD.contains("තුමා")) {
-              curD = "$curD පාලකයා"
-            } else if (curD.contains("රජු")) {
-              curD = curD.replace("රජු", "රජතුමා")
-            }
-          }
-          stem.contains("කවුද") || stem.contains("නායක") || stem.contains("පුද්ගල") ||
-          stem.contains("සෙන්පති") || stem.contains("හිමි") || stem.contains("පිය") ||
-          stem.contains("විද්‍යාඥ") || stem.contains("ලේඛක") -> {
-            if (!curD.contains("තුමා") && !curD.contains("හිමි") && !curD.contains("පිය") &&
-                !curD.contains("සෙන්පති") && !curD.contains("මහතා") && !curD.contains("මැති") &&
-                !curD.contains("නායක") && !curD.contains("විද්වතා")) {
-              curD = "$curD ප්‍රභූවරයා"
-            }
-          }
-          stem.contains("නගර") || stem.contains("ස්ථාන") || stem.contains("රාජධානි") ||
-          stem.contains("ප්‍රදේශ") || stem.contains("දිස්ත්‍රික්ක") || stem.contains("රට") -> {
-            if (!curD.contains("නගරය") && !curD.contains("රාජධානිය") && !curD.contains("ප්‍රදේශය") &&
-                !curD.contains("දිස්ත්‍රික්කය") && !curD.contains("රට")) {
-              curD = when {
-                stem.contains("රාජධානි") -> "$curD රාජධානිය"
-                stem.contains("දිස්ත්‍රික්ක") -> "$curD දිස්ත්‍රික්කය"
-                else -> "$curD ප්‍රදේශය"
-              }
-            }
-          }
-          stem.contains("සටන") || stem.contains("යුද්ධ") -> {
-            if (!curD.contains("සටන") && !curD.contains("යුද්ධය")) {
-              curD = "$curD සටන"
-            }
-          }
-          stem.contains("ගිවිසුම") || stem.contains("පනත") || stem.contains("ප්‍රඥප්ති") ||
-          stem.contains("ලේඛන") || stem.contains("කෘති") || stem.contains("පොත") -> {
-            if (!curD.contains("ගිවිසුම") && !curD.contains("පනත") && !curD.contains("ප්‍රඥප්තිය") &&
-                !curD.contains("ලේඛනය") && !curD.contains("කෘතිය")) {
-              curD = when {
-                stem.contains("ගිවිසුම") -> "$curD ගිවිසුම"
-                stem.contains("පනත") -> "$curD පනත"
-                else -> "$curD සම්මුතිය"
-              }
-            }
-          }
-          stem.contains("හේතු") || stem.contains("ප්‍රතිඵල") || stem.contains("ලක්ෂණ") ||
-          stem.contains("කුමක්") || stem.contains("බෝග") || stem.contains("වර්ග") -> {
-            if (curD.length < targetLen - 15 && !curD.endsWith("වීම")) {
-              curD = "$curD සාධකය"
-            }
-          }
-        }
-      }
-      curD
-    }
-    return Pair(c, balancedDs)
+    return Pair(c, ds)
   }
 
   private val domains: List<List<QSpec>> by lazy {

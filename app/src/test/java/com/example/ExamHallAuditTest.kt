@@ -8,7 +8,6 @@ class ExamHallAuditTest {
   private fun extractCoreStem(raw: String): String {
     var s = raw.trim()
     s = s.replace(Regex("^\\[\\d+\\]\\s*"), "")
-    s = s.replace(Regex("^.*?ආදර්ශ පත්‍රය\\s*\\d+\\s*•\\s*ප්‍රශ්නය\\s*\\d+:\\s*"), "")
     s = s.replace(Regex("^ප්‍රශ්න අංක\\s*\\d+.*?(:|\\))\\s*"), "")
     s = s.replace(Regex("\\s*\\(\\d+\\)\\??\\s*$"), "")
     return s.trim()
@@ -518,4 +517,339 @@ class ExamHallAuditTest {
       extractCoreStem(q3.questionText) != extractCoreStem(q4.questionText)
     )
   }
+
+  @Test
+  fun testAgricultureOptionBalanceAndQuality() {
+    val subject = "කෘෂි විද්‍යාව"
+    val grades = listOf("10", "11")
+    val terms = listOf(1, 2, 3)
+
+    val domainSizes = AgriLiveExamQuestionBank.domainSizes()
+    assertTrue("Expected 10 Agriculture domains, got ${domainSizes.size}", domainSizes.size == 10)
+    domainSizes.forEachIndexed { idx, size ->
+      assertTrue("Agriculture domain $idx must have >= 180 unique questions for 30 papers/term, got $size", size >= 180)
+    }
+
+    val issues = ArrayList<String>()
+    val lazySubstrings = listOf(
+      "විෂයෙහි", "ඒකකය යටතේ", "විශේෂයෙන් අවධාරණය කෙරෙන",
+      "කුමන ප්‍රධාන ඒකකයට", "ආදර්ශ පත්‍රය", "ඉහත සියල්ල වැරදිය",
+      "පිළිතුරක් නොමැත", "විකල්ප පිළිතුරක් අදාළ නොවේ"
+    )
+    val latinRegex = Regex("[A-Za-z]")
+    var totalQuestionsAudited = 0
+    val uniqueIssues = linkedSetOf<String>()
+
+    for (grade in grades) {
+      for (term in terms) {
+        val papers = MockExamDataBank.getPapersForTermAndSubject(grade, term, subject)
+        if (papers.size != 30) {
+          issues.add("G$grade T$term: expected 30 papers, got ${papers.size}")
+        }
+        val termStems = HashSet<String>(1800)
+
+        for (paper in papers) {
+          if (paper.questions.size != 60) {
+            issues.add("G$grade T$term P${paper.paperNumber}: expected 60 questions, got ${paper.questions.size}")
+          }
+          val paperStems = HashSet<String>(60)
+          val slotCounts = IntArray(4)
+
+          for (q in paper.questions) {
+            totalQuestionsAudited++
+            val core = extractCoreStem(q.questionText)
+            if (!paperStems.add(core.lowercase())) {
+              issues.add("G$grade T$term P${paper.paperNumber} Q${q.id}: Intra-paper duplicate stem: $core")
+            }
+            if (!termStems.add(core.lowercase())) {
+              issues.add("G$grade T$term P${paper.paperNumber} Q${q.id}: Cross-paper duplicate stem in term: $core")
+            }
+            if (q.explanation.isBlank()) {
+              issues.add("G$grade T$term P${paper.paperNumber} Q${q.id}: Blank explanation")
+            }
+            if (q.correctOption !in 1..4) {
+              issues.add("G$grade T$term P${paper.paperNumber} Q${q.id}: Invalid correctOption ${q.correctOption}")
+            } else {
+              slotCounts[q.correctOption - 1]++
+            }
+            val opts = q.options
+            if (opts.size != 4) {
+              issues.add("G$grade T$term P${paper.paperNumber} Q${q.id}: Invalid options size ${opts.size}")
+              continue
+            }
+            if (opts.distinct().size != 4) {
+              issues.add("G$grade T$term P${paper.paperNumber} Q${q.id}: Duplicate options: $opts")
+            }
+
+            if (lazySubstrings.any { bad -> core.contains(bad) || q.explanation.contains(bad) || opts.any { it.contains(bad) } }) {
+              val msg = "[SYNTH/LAZY] (${q.topicName}) $core | opts=$opts"
+              if (uniqueIssues.add("lazy:$core")) issues.add(msg)
+            }
+
+            for (opt in opts) {
+              if (opt.isBlank()) {
+                issues.add("Blank option in $core")
+              }
+              if (latinRegex.containsMatchIn(opt)) {
+                if (uniqueIssues.add("latin:$core")) issues.add("[LATIN_IN_OPT] (${q.topicName}) $core -> '$opt'")
+              }
+              if (opt.contains("(") || opt.contains(")")) {
+                if (uniqueIssues.add("paren:$core")) issues.add("[PAREN_IN_OPT] (${q.topicName}) $core -> '$opt'")
+              }
+              if (opt.matches(Regex("^[1-4][.)]\\s+[^0-9].*")) || opt.matches(Regex("^\\([1-4]\\)\\s*[^0-9].*"))) {
+                if (uniqueIssues.add("prefix:$core")) issues.add("[PREFIX] $core -> '$opt'")
+              }
+              if (opt.contains(": ") && !opt.contains(" : ")) {
+                if (uniqueIssues.add("colon:$core")) issues.add("[COLON] $core -> '$opt'")
+              }
+            }
+
+            val lengths = opts.map { it.length }
+            val minLen = lengths.minOrNull() ?: 1
+            val maxLen = lengths.maxOrNull() ?: 1
+            val ratio = maxLen.toDouble() / minLen.coerceAtLeast(1)
+            val wordCounts = opts.map { it.trim().split(Regex("\\s+")).filter { w -> w.isNotBlank() }.size }
+            val minWords = wordCounts.minOrNull() ?: 1
+            val maxWords = wordCounts.maxOrNull() ?: 1
+            if ((maxLen >= 30 && ratio >= 2.2) || (maxWords >= 8 && minWords <= 3)) {
+              val msg = "[IMBAL maxL=$maxLen minL=$minLen ratio=${"%.1f".format(ratio)} words=$wordCounts] (${q.topicName}) $core | opts=$opts"
+              if (uniqueIssues.add("imbal:$core")) issues.add(msg)
+            }
+            if (q.correctOption in 1..4) {
+              val correctOpt = opts[q.correctOption - 1]
+              val distractors = opts.filterIndexed { idx, _ -> idx != q.correctOption - 1 }
+              val avgDistractorLen = distractors.map { it.length }.average()
+              if (correctOpt.length >= 35 && correctOpt.length > avgDistractorLen * 1.45) {
+                val msg = "[CORRECT_TOO_LONG cLen=${correctOpt.length} avgD=${"%.1f".format(avgDistractorLen)}] (${q.topicName}) $core | opts=$opts"
+                if (uniqueIssues.add("ctoolong:$core")) issues.add(msg)
+              }
+            }
+          }
+          for (s in 0..3) {
+            if (slotCounts[s] < 6) {
+              issues.add("G$grade T$term P${paper.paperNumber}: Answer slot ${s + 1} starved (${slotCounts.toList()})")
+            }
+          }
+        }
+        if (termStems.size != 1800) {
+          issues.add("G$grade T$term: expected 1800 unique stems across 30 papers, got ${termStems.size}")
+        }
+      }
+    }
+
+    println("AUDITED $totalQuestionsAudited AGRICULTURE QUESTIONS. Domain sizes=$domainSizes. Unique issues found: ${issues.size}")
+    if (issues.isNotEmpty()) {
+      println("ALL UNIQUE AGRICULTURE ISSUES (${issues.size}):")
+      issues.forEach { println(" - $it") }
+    }
+    assertTrue("Agriculture option balance & quality issues (${issues.size}):\n" + issues.take(40).joinToString("\n"), issues.isEmpty())
+  }
+
+  @Test
+  fun testIctOptionQualityAndSanitation() {
+    val subject = "තොරතුරු හා සන්නිවේදන තාක්ෂණය"
+    val grades = listOf("10", "11")
+    val terms = listOf(1, 2, 3)
+
+    val issues = ArrayList<String>()
+    val imbalIssues = ArrayList<String>()
+    var totalAudited = 0
+
+    for (grade in grades) {
+      for (term in terms) {
+        val papers = MockExamDataBank.getPapersForTermAndSubject(grade, term, subject)
+        assertTrue("G$grade T$term must have 30 papers", papers.size == 30)
+        val termStems = HashSet<String>(1800)
+
+        for (paper in papers) {
+          assertTrue("G$grade T$term P${paper.paperNumber} must have 60 questions", paper.questions.size == 60)
+          val paperStems = HashSet<String>(60)
+
+          for (q in paper.questions) {
+            totalAudited++
+            val stem = q.questionText.trim()
+            val core = extractCoreStem(stem).lowercase()
+            if (!paperStems.add(core)) {
+              issues.add("Intra-paper dup in G$grade T$term P${paper.paperNumber} Q${q.id}: $stem")
+            }
+            if (!termStems.add(core)) {
+              issues.add("Cross-paper dup in G$grade T$term P${paper.paperNumber} Q${q.id}: $stem")
+            }
+            if (stem.isBlank()) issues.add("Blank stem in P${paper.paperNumber} Q${q.id}")
+            if (stem.contains("<sup>") || stem.contains("</sup>") || stem.contains("<sub>") || stem.contains("</sub>")) {
+              issues.add("Raw HTML sup/sub in stem P${paper.paperNumber} Q${q.id}: $stem")
+            }
+            if (stem.contains("(උදා:") || stem.contains("(උදා :") || stem.contains("(eg:")) {
+              issues.add("Example hint in stem P${paper.paperNumber} Q${q.id}: $stem")
+            }
+            if (q.correctOption !in 1..4) issues.add("Bad correctOption in P${paper.paperNumber} Q${q.id}: ${q.correctOption}")
+            if (q.options.size != 4) issues.add("Bad options size in P${paper.paperNumber} Q${q.id}: ${q.options.size}")
+            if (q.options.distinct().size != 4) issues.add("Duplicate options in P${paper.paperNumber} Q${q.id}: ${q.options}")
+
+            for (opt in q.options) {
+              if (opt.isBlank()) issues.add("Blank option in P${paper.paperNumber} Q${q.id}")
+              if (opt.contains("<sup>") || opt.contains("</sup>") || opt.contains("<sub>") || opt.contains("</sub>")) {
+                issues.add("Raw HTML sup/sub in opt P${paper.paperNumber} Q${q.id}: $opt")
+              }
+              if (opt.contains("(උදා:") || opt.contains("(උදා :") || opt.contains("(eg:")) {
+                issues.add("Example hint in opt P${paper.paperNumber} Q${q.id}: $opt")
+              }
+            }
+
+            if (stem.contains("WHILE") || stem.contains("පූර්ව-පරීක්ෂණ") || stem.contains("යන්ත්‍ර භාෂාව") || stem.contains("ඇසෙම්බ්ලි භාෂාව") || stem.contains("භාෂා පරම්පරා")) {
+              if (q.options.any { it.contains("<") || it.contains("HTML") || it.contains("CSS") || it.contains("ටැග") }) {
+                issues.add("HTML/CSS distractor on Programming/Lang question P${paper.paperNumber} Q${q.id}: $stem | ${q.options}")
+              }
+            }
+
+            val lengths = q.options.map { it.length }
+            val minLen = lengths.minOrNull() ?: 1
+            val maxLen = lengths.maxOrNull() ?: 1
+            val ratio = maxLen.toDouble() / minLen.coerceAtLeast(1)
+            if (maxLen >= 40 && ratio >= 2.2) {
+              imbalIssues.add("[IMBAL max=$maxLen min=$minLen] (${q.topicName}) $stem | opts=${q.options}")
+            }
+          }
+        }
+      }
+    }
+    println("AUDITED $totalAudited ICT QUESTIONS. Structural issues: ${issues.size}, Imbalance issues: ${imbalIssues.size}")
+    if (issues.isNotEmpty()) {
+      issues.take(25).forEach { println(" ISSUE: $it") }
+    }
+    if (imbalIssues.isNotEmpty()) {
+      imbalIssues.take(25).forEach { println(" IMBAL: $it") }
+    }
+    assertTrue("ICT structural issues found (${issues.size}):\n" + issues.take(20).joinToString("\n"), issues.isEmpty())
+    assertTrue("ICT imbalance issues found (${imbalIssues.size}):\n" + imbalIssues.take(20).joinToString("\n"), imbalIssues.isEmpty())
+  }
+
+  @Test
+  fun testCommerceOptionQualityAndSanitation() {
+    val subject = "ව්‍යාපාර හා ගිණුම්කරණ අධ්‍යයනය"
+    val grades = listOf("10", "11")
+    val terms = listOf(1, 2, 3)
+
+    val issues = ArrayList<String>()
+    val imbalIssues = ArrayList<String>()
+    val englishParenRegex = Regex("\\([^)]*[A-Za-z][^)]*\\)")
+    val digitRegex = Regex("[0-9]")
+    var totalAudited = 0
+    var accountingCount = 0
+    var businessCount = 0
+    var numericQuestionCount = 0
+
+    for (grade in grades) {
+      for (term in terms) {
+        val papers = MockExamDataBank.getPapersForTermAndSubject(grade, term, subject)
+        assertTrue("G$grade T$term must have 30 papers", papers.size == 30)
+        val termStems = HashSet<String>(1800)
+
+        for (paper in papers) {
+          assertTrue("G$grade T$term P${paper.paperNumber} must have 60 questions", paper.questions.size == 60)
+          val paperStems = HashSet<String>(60)
+          val slotCounts = IntArray(4)
+
+          for (q in paper.questions) {
+            totalAudited++
+            val stem = q.questionText.trim()
+            val core = extractCoreStem(stem).lowercase()
+            if (!paperStems.add(core)) {
+              issues.add("Intra-paper dup in G$grade T$term P${paper.paperNumber} Q${q.id}: $stem")
+            }
+            if (!termStems.add(core)) {
+              issues.add("Cross-paper dup in G$grade T$term P${paper.paperNumber} Q${q.id}: $stem")
+            }
+            if (stem.isBlank()) issues.add("Blank stem in P${paper.paperNumber} Q${q.id}")
+            if (q.correctOption !in 1..4) {
+              issues.add("Bad correctOption in P${paper.paperNumber} Q${q.id}: ${q.correctOption}")
+            } else {
+              slotCounts[q.correctOption - 1]++
+            }
+            if (q.options.size != 4) issues.add("Bad options size in P${paper.paperNumber} Q${q.id}: ${q.options.size}")
+            if (q.options.distinct().size != 4) issues.add("Duplicate options in P${paper.paperNumber} Q${q.id}: ${q.options}")
+
+            val t = q.topicName
+            if (t.contains("ගිණුම්") || t.contains("මූල්‍ය") || t.contains("ද්විත්ව") || t.contains("ශේෂ") || t.contains("බැංකු සැසඳුම්") || t.contains("වැරදි") || t.contains("සුළු මුදල්") || t.contains("ලියවිලි") || t.contains("මූලික පොත්") || t.contains("පිරිවැය") || t.contains("ලාභාංශ") || t.contains("පොලී")) {
+              accountingCount++
+            } else {
+              businessCount++
+            }
+
+            if (englishParenRegex.containsMatchIn(stem) && !stem.contains("(CAA)") && !stem.contains("(SEC)")) {
+              if (stem.contains("A/C") || stem.contains("Account")) {
+                issues.add("English account tag in stem P${paper.paperNumber} Q${q.id}: $stem")
+              }
+            }
+
+            for (opt in q.options) {
+              if (opt.isBlank()) issues.add("Blank option in P${paper.paperNumber} Q${q.id}")
+              if (opt.contains("A/C", ignoreCase = true)) {
+                issues.add("A/C tag in opt P${paper.paperNumber} Q${q.id}: $opt | stem=$stem")
+              }
+              if (englishParenRegex.containsMatchIn(opt)) {
+                issues.add("English parenthetical in opt P${paper.paperNumber} Q${q.id}: $opt | stem=$stem")
+              }
+              if (opt.contains("විභාග උපදෙස") || opt.contains("අදාළ වත්කම් හෝ වියදම් ගිණුම")) {
+                issues.add("Template/exam-tip text in opt P${paper.paperNumber} Q${q.id}: $opt")
+              }
+            }
+
+            if (q.correctOption in 1..4) {
+              val correctOpt = q.options[q.correctOption - 1]
+              val isNumericQuestion =
+                !stem.contains("විග්‍රහ කෙරෙන") &&
+                  !stem.contains("හැඳින්වෙන්නේ") &&
+                  (stem.contains("කීයද") || stem.contains("කොපමණද") || stem.contains("අනුපාතය") || stem.contains("ප්‍රතිශතය")) &&
+                  digitRegex.containsMatchIn(correctOpt)
+              if (isNumericQuestion) {
+                numericQuestionCount++
+                if (q.options.any { !digitRegex.containsMatchIn(it) }) {
+                  issues.add("Non-numeric distractor on numeric question P${paper.paperNumber} Q${q.id}: $stem | opts=${q.options}")
+                }
+                if (correctOpt.trim().startsWith("රු.") && q.options.any { !it.contains("රු.") }) {
+                  issues.add("Missing 'රු.' in numeric option P${paper.paperNumber} Q${q.id}: $stem | opts=${q.options}")
+                }
+                if (correctOpt.trim().endsWith("%") && q.options.any { !it.contains("%") }) {
+                  issues.add("Missing '%' in numeric option P${paper.paperNumber} Q${q.id}: $stem | opts=${q.options}")
+                }
+              }
+              val isFormulaOpt = correctOpt.contains("/") && (correctOpt.contains("x 100%") || correctOpt.contains("x දින") || (correctOpt.contains("(") && correctOpt.contains(")")))
+              if (isFormulaOpt && q.options.any { !it.contains("/") }) {
+                issues.add("Non-formula distractor on formula question P${paper.paperNumber} Q${q.id}: $stem | opts=${q.options}")
+              }
+            }
+
+            val lengths = q.options.map { it.length }
+            val minLen = lengths.minOrNull() ?: 1
+            val maxLen = lengths.maxOrNull() ?: 1
+            val ratio = maxLen.toDouble() / minLen.coerceAtLeast(1)
+            if (maxLen >= 42 && ratio >= 2.2) {
+              imbalIssues.add("[IMBAL max=$maxLen min=$minLen] (${q.topicName}) $stem | opts=${q.options}")
+            }
+          }
+
+          for (s in 0..3) {
+            if (slotCounts[s] < 6) {
+              issues.add("G$grade T$term P${paper.paperNumber}: Answer slot ${s + 1} starved (${slotCounts.toList()})")
+            }
+          }
+        }
+        if (termStems.size != 1800) {
+          issues.add("G$grade T$term: expected 1800 unique stems across 30 papers, got ${termStems.size}")
+        }
+      }
+    }
+
+    println("AUDITED $totalAudited COMMERCE QUESTIONS. BS=$businessCount, Acc=$accountingCount, Numeric=$numericQuestionCount, Issues=${issues.size}, Imbal=${imbalIssues.size}")
+    if (issues.isNotEmpty()) {
+      issues.take(30).forEach { println(" ISSUE: $it") }
+    }
+    if (imbalIssues.isNotEmpty()) {
+      imbalIssues.take(30).forEach { println(" IMBAL: $it") }
+    }
+    assertTrue("Commerce issues found (${issues.size}):\n" + issues.take(25).joinToString("\n"), issues.isEmpty())
+    assertTrue("Commerce imbalance issues found (${imbalIssues.size}):\n" + imbalIssues.take(25).joinToString("\n"), imbalIssues.isEmpty())
+  }
 }
+

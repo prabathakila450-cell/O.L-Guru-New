@@ -30,7 +30,8 @@ object FirestoreAuthManager {
             if (com.google.firebase.FirebaseApp.getApps(context).isEmpty()) {
                 null
             } else {
-                FirebaseFirestore.getInstance()
+                val dbId = context.getString(R.string.firestore_database_id)
+                if (dbId.isNotBlank()) FirebaseFirestore.getInstance(dbId) else FirebaseFirestore.getInstance()
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error getting Firestore instance", e)

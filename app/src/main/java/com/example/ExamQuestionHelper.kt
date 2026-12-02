@@ -30,7 +30,6 @@ object ExamQuestionHelper {
   fun cleanStem(raw: String): String {
     var s = raw.trim()
     s = s.replace(Regex("^\\[\\d+\\]\\s*"), "")
-    s = s.replace(Regex("^.*?ආදර්ශ පත්‍රය\\s*\\d+\\s*•\\s*ප්‍රශ්නය\\s*\\d+:\\s*"), "")
     s = s.replace(": ", " — ")
     return s.trim()
   }

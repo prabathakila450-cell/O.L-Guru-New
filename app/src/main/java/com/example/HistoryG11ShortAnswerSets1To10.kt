@@ -197,7 +197,7 @@ object HistoryG11ShortAnswerSets1To10 {
             sampleIdealAnswer = "ක්‍රි.ව. 1914"
         ),
         ShortAnswerQuestion(
-            id = 111302, grade = "11", setNumber = 11, subject = "ඉතිහාසය",
+            id = 111302, grade = "11", setNumber = 3, subject = "ඉතිහාසය",
             topic = "පළමුවන ලෝක යුද්ධය",
             question = "පළමුවන ලෝක යුද්ධය අවසන් වූ වර්ෂය කුමක්ද?",
             keyPoints = listOf("1918", "ක්‍රිස්තු වර්ෂ 1918"),

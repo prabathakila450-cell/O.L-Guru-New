@@ -1822,6 +1822,7 @@ fun TimedPastPaperSimulatorScreen(
   var remainingSeconds by remember { mutableIntStateOf(90 * 60) } // 90 minutes = 5400 seconds
 
   // Fetch exactly 60 questions for the selected subject and year, strictly interleaved across diverse topics
+  // Caching/remembering by selectedSubject and selectedYear to prevent redundant heavy recalculation lag
   val examQuestions = remember(selectedSubject, selectedYear) {
     TimedPastPaperRepository.getQuestionsForExam(selectedSubject, selectedYear)
   }
@@ -2092,12 +2093,14 @@ fun TimedPastPaperSimulatorScreen(
                         border = BorderStroke(1.dp, if (isSel) Color(0xFF38BDF8) else Color(0xFF334155)),
                         modifier = Modifier
                           .weight(1f)
-                          .defaultMinSize(minHeight = 36.dp)
+                          .height(42.dp)
                           .testTag("timed_subject_chip_$subj")
                       ) {
                         Box(
                           contentAlignment = Alignment.Center,
-                          modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                          modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 4.dp, vertical = 4.dp)
                         ) {
                           Text(
                             text = shortLabel,
@@ -2358,7 +2361,7 @@ fun TimedPastPaperSimulatorScreen(
                   Text("💡", fontSize = 16.sp)
                   Spacer(modifier = Modifier.width(8.dp))
                   Text(
-                    text = "ප්‍රශ්න පත්‍රයේ ප්‍රශ්න 60 ක් අන්තර්ගත වන අතර, එකම මාතෘකාවේ ප්‍රශ්න එක ළඟ නොයන පරිදි විෂය නිර්දේශයේ සියලු ඒකක මනාව බෙදා මිශ්‍ර කර (Interleaved) ඇත.",
+                    text = "ප්‍රශ්න පත්‍රයේ ප්‍රශ්න 60 ක් අන්තර්ගත වන අතර, එකම මාතෘකාවේ ප්‍රශ්න එක ළඟ නොයන පරිදි විෂය නිර්දේශයේ සියලු ඒකක මනාව බෙදා මිශ්‍ර කර (Interleaved) ඇත.\n\nසියලු ප්‍රශ්න පත්‍ර ඒ ඒ වර්ෂවල පෙරහුරු ප්‍රශ්න පත්‍ර බව සලකන්න.",
                     color = Color(0xFFE2E8F0),
                     fontSize = 11.sp,
                     lineHeight = 16.sp

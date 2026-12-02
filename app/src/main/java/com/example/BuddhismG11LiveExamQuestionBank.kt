@@ -77,9 +77,7 @@ internal object BuddhismG11LiveExamQuestionBank {
             }
           }
           else -> {
-            if (curD.length < targetLen - 15) {
-              curD = "$curD ධර්ම කරුණ"
-            }
+            // ZERO unnatural appended words
           }
         }
       }

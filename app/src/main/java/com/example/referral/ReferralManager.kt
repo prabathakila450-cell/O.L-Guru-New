@@ -2,6 +2,8 @@ package com.example.referral
 
 import android.content.Context
 import android.provider.Settings
+import com.example.R
+import com.google.firebase.FirebaseApp
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.tasks.await
 import java.util.Calendar
@@ -12,11 +14,24 @@ object ReferralManager {
     private fun getDeviceId(context: Context): String {
         return Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) ?: "default_device"
     }
+
+    private fun getFirestore(context: Context): FirebaseFirestore? {
+        return try {
+            if (FirebaseApp.getApps(context).isEmpty()) {
+                FirebaseApp.initializeApp(context)
+            }
+            if (FirebaseApp.getApps(context).isEmpty()) return null
+            val dbId = context.getString(R.string.firestore_database_id)
+            if (dbId.isNotBlank()) FirebaseFirestore.getInstance(dbId) else FirebaseFirestore.getInstance()
+        } catch (_: Throwable) {
+            null
+        }
+    }
     
     suspend fun getProgress(context: Context): Double {
         return try {
             val userId = getDeviceId(context)
-            val db = FirebaseFirestore.getInstance()
+            val db = getFirestore(context) ?: return 0.0
             val doc = db.collection(COLLECTION).document(userId).get().await()
             
             if (!doc.exists()) return 0.0
@@ -40,7 +55,7 @@ object ReferralManager {
     suspend fun addShare(context: Context, isGroup: Boolean) {
         try {
             val userId = getDeviceId(context)
-            val db = FirebaseFirestore.getInstance()
+            val db = getFirestore(context) ?: return
             val docRef = db.collection(COLLECTION).document(userId)
             
             val increment = if (isGroup) 7.5 else 1.25

@@ -55,7 +55,7 @@ internal object SinhalaLiveExamQuestionBank {
         when {
           stem.contains("පද") || stem.contains("වචන") -> {
             if (!curD.endsWith("පදය") && !curD.endsWith("වචනය")) {
-              curD = "$curD විශේෂිත පදය"
+              curD = "$curD "
             }
           }
           stem.contains("වාක්‍ය") -> {
@@ -65,7 +65,7 @@ internal object SinhalaLiveExamQuestionBank {
           }
           else -> {
             if (curD.length < targetLen - 15) {
-              curD = "$curD ක්‍රමවේදය"
+              curD = "$curD "
             }
           }
         }
