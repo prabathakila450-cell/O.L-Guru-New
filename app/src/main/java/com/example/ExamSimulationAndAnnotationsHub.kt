@@ -599,32 +599,120 @@ fun LiveMockExamHallScreen(
             }
           }
 
-          // Ultra-Compact Unified Grade & Term Filter Row
+          // Compact Colorful Grade Selector Row directly ABOVE Term Buttons Row
           item {
-            Row(
+            Column(
               modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-              verticalAlignment = Alignment.CenterVertically
+              verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-              // Grade Toggle Chip
               Surface(
-                onClick = { selectedGrade = if (selectedGrade == "11") "10" else "11" },
-                shape = RoundedCornerShape(8.dp),
-                color = Color(0xFF1E293B),
-                border = BorderStroke(1.dp, Color(0xFF38BDF8))
+                shape = RoundedCornerShape(10.dp),
+                color = Color(0xFF141E36),
+                border = BorderStroke(
+                  1.2.dp,
+                  Brush.horizontalGradient(listOf(Color(0xFF38BDF8), Color(0xFF818CF8)))
+                ),
+                shadowElevation = 3.dp,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("live_exam_grade_selector_row")
               ) {
                 Row(
-                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
                   verticalAlignment = Alignment.CenterVertically
                 ) {
-                  Text(text = "ශ්‍රේණිය: ", fontSize = 10.sp, color = Color(0xFF94A3B8))
-                  Text(text = "$selectedGrade ⇄", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8))
+                  Surface(
+                    shape = RoundedCornerShape(7.dp),
+                    color = Color(0xFF0EA5E9).copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.65f)),
+                    modifier = Modifier.weight(1f, fill = false)
+                  ) {
+                    Row(
+                      modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                      Icon(
+                        imageVector = Icons.Default.School,
+                        contentDescription = "ශ්‍රේණිය තෝරන්න",
+                        tint = Color(0xFFFDE047),
+                        modifier = Modifier.size(14.dp)
+                      )
+                      Text(
+                        text = "ශ්‍රේණිය තෝරන්න",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                      )
+                    }
+                  }
+
+                  Spacer(modifier = Modifier.width(6.dp))
+
+                  Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                  ) {
+                    listOf("10", "11").forEach { gradeValue ->
+                      val isSelected = selectedGrade == gradeValue
+                      val activeSolid = if (gradeValue == "10") Color(0xFF059669) else Color(0xFF7C3AED)
+                      val activeBrush = if (gradeValue == "10") {
+                        Brush.horizontalGradient(listOf(Color(0xFF059669), Color(0xFF0D9488)))
+                      } else {
+                        Brush.horizontalGradient(listOf(Color(0xFF7C3AED), Color(0xFF9333EA)))
+                      }
+                      val activeBorder = if (gradeValue == "10") Color(0xFF6EE7B7) else Color(0xFFE9D5FF)
+
+                      Surface(
+                        onClick = { selectedGrade = gradeValue },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (isSelected) activeSolid else Color(0xFF0F172A),
+                        border = BorderStroke(
+                          width = if (isSelected) 1.5.dp else 1.dp,
+                          color = if (isSelected) activeBorder else Color(0xFF475569)
+                        ),
+                        shadowElevation = if (isSelected) 3.dp else 0.dp,
+                        modifier = Modifier.testTag("live_exam_grade_${gradeValue}_button")
+                      ) {
+                        Box(
+                          modifier = if (isSelected) Modifier.background(brush = activeBrush) else Modifier
+                        ) {
+                          Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                          ) {
+                            if (isSelected) {
+                              Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(12.dp)
+                              )
+                            }
+                            Text(
+                              text = "$gradeValue ශ්‍රේණිය",
+                              color = if (isSelected) Color.White else Color(0xFFCBD5E1),
+                              fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                              fontSize = 11.sp,
+                              maxLines = 1
+                            )
+                          }
+                        }
+                      }
+                    }
+                  }
                 }
               }
 
               // Term Tabs (1, 2, 3)
               Row(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
               ) {
                 listOf(

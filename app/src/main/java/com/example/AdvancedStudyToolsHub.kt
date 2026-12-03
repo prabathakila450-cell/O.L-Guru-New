@@ -1821,10 +1821,25 @@ fun TimedPastPaperSimulatorScreen(
   val studentAnswers = remember { mutableStateMapOf<Int, Int>() } // questionId -> optionIndex
   var remainingSeconds by remember { mutableIntStateOf(90 * 60) } // 90 minutes = 5400 seconds
 
-  // Fetch exactly 60 questions for the selected subject and year, strictly interleaved across diverse topics
-  // Caching/remembering by selectedSubject and selectedYear to prevent redundant heavy recalculation lag
-  val examQuestions = remember(selectedSubject, selectedYear) {
-    TimedPastPaperRepository.getQuestionsForExam(selectedSubject, selectedYear)
+  var historyRevision by remember { mutableIntStateOf(0) }
+  var loadedExamKey by remember { mutableStateOf<Pair<String, String>?>(null) }
+  var examQuestions by remember { mutableStateOf<List<PastPaperQuestion>>(emptyList()) }
+  val examQuestionsCache = remember { mutableMapOf<Pair<String, String>, List<PastPaperQuestion>>() }
+  val targetExamKey = selectedSubject to selectedYear
+  val isLoadingExamQuestions = (isExamRunning || isExamFinished) && loadedExamKey != targetExamKey
+
+  // Load 60 exam questions off the UI thread only when starting or reviewing an exam,
+  // keeping all 15 Subject button switches instantaneous with zero synchronous blocking.
+  LaunchedEffect(targetExamKey, isExamRunning, isExamFinished) {
+    if ((isExamRunning || isExamFinished) && loadedExamKey != targetExamKey) {
+      val cached = examQuestionsCache[targetExamKey]
+      val loaded = cached ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        TimedPastPaperRepository.getQuestionsForExam(targetExamKey.first, targetExamKey.second)
+      }
+      examQuestionsCache[targetExamKey] = loaded
+      examQuestions = loaded
+      loadedExamKey = targetExamKey
+    }
   }
 
   fun isPaperDone(subj: String, yr: String): Boolean {
@@ -1835,6 +1850,11 @@ fun TimedPastPaperSimulatorScreen(
   fun startFreshExam(targetSubject: String, targetYear: String, durationMins: Int = 90) {
     selectedSubject = targetSubject
     selectedYear = targetYear
+    val key = targetSubject to targetYear
+    examQuestionsCache[key]?.let { cached ->
+      examQuestions = cached
+      loadedExamKey = key
+    }
     val effectiveDuration = if (durationMins == 45) 45 else 90
     examDurationMinutes = effectiveDuration
     remainingSeconds = effectiveDuration * 60
@@ -1854,6 +1874,11 @@ fun TimedPastPaperSimulatorScreen(
   ) {
     selectedSubject = targetSubject
     selectedYear = targetYear
+    val key = targetSubject to targetYear
+    examQuestionsCache[key]?.let { cached ->
+      examQuestions = cached
+      loadedExamKey = key
+    }
     examDurationMinutes = attempt.modeMinutes
     studentAnswers.clear()
     studentAnswers.putAll(attempt.userAnswers)
@@ -1866,7 +1891,7 @@ fun TimedPastPaperSimulatorScreen(
   }
 
   fun finishAndRecordExam() {
-    if (!isExamRunning || isExamFinished) return
+    if (!isExamRunning || isExamFinished || isLoadingExamQuestions) return
     isExamRunning = false
     isExamFinished = true
     isReviewMode = false
@@ -1889,14 +1914,15 @@ fun TimedPastPaperSimulatorScreen(
     )
     timedProgressMap[updatedProgress.paperKey] = updatedProgress
     completedTimedPapers[updatedProgress.paperKey] = true
+    historyRevision++
   }
 
   // Countdown Timer Effect
-  LaunchedEffect(isExamRunning, remainingSeconds, examSessionNonce) {
-    if (isExamRunning && remainingSeconds > 0) {
+  LaunchedEffect(isExamRunning, remainingSeconds, examSessionNonce, isLoadingExamQuestions) {
+    if (isExamRunning && !isLoadingExamQuestions && remainingSeconds > 0) {
       delay(1000L)
       remainingSeconds--
-    } else if (isExamRunning && remainingSeconds == 0) {
+    } else if (isExamRunning && !isLoadingExamQuestions && remainingSeconds == 0) {
       finishAndRecordExam()
     }
   }
@@ -1907,11 +1933,11 @@ fun TimedPastPaperSimulatorScreen(
     examListState.animateScrollToItem(0)
   }
 
-  val completedYearsCount = remember(selectedSubject, timedProgressMap.size, completedTimedPapers.size) {
+  val completedYearsCount = remember(selectedSubject, historyRevision) {
     years.count { yr -> isPaperDone(selectedSubject, yr) }
   }
   val unattemptedYearsCount = (years.size - completedYearsCount).coerceAtLeast(0)
-  val nextUnattemptedYear = remember(selectedSubject, selectedYear, timedProgressMap.size, completedTimedPapers.size) {
+  val nextUnattemptedYear = remember(selectedSubject, selectedYear, historyRevision) {
     val unattempted = years.filter { !isPaperDone(selectedSubject, it) }
     unattempted.firstOrNull { it != selectedYear } ?: unattempted.firstOrNull()
   }
@@ -1924,7 +1950,7 @@ fun TimedPastPaperSimulatorScreen(
     val attempt: CompletionTrackingStore.TimedPastPaperAttemptRecord
   )
 
-  val allHistoryRows = remember(timedProgressMap.toMap(), completedTimedPapers.toMap()) {
+  val allHistoryRows = remember(historyRevision) {
     val rows = mutableListOf<TimedHistoryRow>()
     val seenKeys = mutableSetOf<String>()
     timedProgressMap.values.forEach { prog ->
@@ -1996,7 +2022,7 @@ fun TimedPastPaperSimulatorScreen(
           }
         },
         actions = {
-          if (isExamRunning) {
+          if (isExamRunning && !isLoadingExamQuestions) {
             Button(
               onClick = { finishAndRecordExam() },
               colors = ButtonDefaults.buttonColors(
@@ -2019,7 +2045,7 @@ fun TimedPastPaperSimulatorScreen(
   ) { padding ->
     if (!isExamRunning && !isExamFinished) {
       // 1. Pre-Exam Setup View (100% Scrollable Top-to-Bottom)
-      val filteredYears = remember(years, yearFilter, selectedSubject, timedProgressMap.size, completedTimedPapers.size) {
+      val filteredYears = remember(years, yearFilter, selectedSubject, historyRevision) {
         when (yearFilter) {
           "COMPLETED" -> years.filter { isPaperDone(selectedSubject, it) }
           "UNATTEMPTED" -> years.filter { !isPaperDone(selectedSubject, it) }
@@ -2611,6 +2637,27 @@ fun TimedPastPaperSimulatorScreen(
               }
             }
           }
+        }
+      }
+    } else if (isLoadingExamQuestions) {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .background(Color(0xFF0B132B))
+          .padding(padding),
+        contentAlignment = Alignment.Center
+      ) {
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+          CircularProgressIndicator(color = Color(0xFF38BDF8))
+          Text(
+            text = "ප්‍රශ්න පත්‍රය සූදානම් වෙමින් පවතී...",
+            color = Color(0xFFE2E8F0),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold
+          )
         }
       }
     } else if (isExamRunning) {
@@ -3339,6 +3386,7 @@ fun TimedPastPaperSimulatorScreen(
             CompletionTrackingStore.clearAllTimedPaperHistory(context)
             timedProgressMap.clear()
             completedTimedPapers.clear()
+            historyRevision++
             yearFilter = "ALL"
             showResetHistoryConfirmDialog = false
           },
