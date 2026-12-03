@@ -14,6 +14,9 @@ object EssayQuestionBankTemplates {
     qIndex: Int,
     setNumber: Int
   ): List<StructuredSubQuestion> {
+    if (LessonSpecRegistry.supportsSubject(subject)) {
+      return LessonSpecRegistry.buildEssaySubQuestions(grade, subject, cleanTheme, qIndex, setNumber)
+    }
     val q = qIndex.coerceIn(1, 20)
 
     return when {

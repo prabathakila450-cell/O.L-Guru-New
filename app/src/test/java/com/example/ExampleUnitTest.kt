@@ -153,6 +153,95 @@ class ExampleUnitTest {
   }
 
   @Test
+  fun testStructuredEssayGradeAndLessonSpecificity() {
+    val grades = listOf("9", "10", "11")
+    val subjects = ComprehensiveStructuredEssayRepository.availableSubjects
+
+    // 1. Every (grade, subject, set 1..25) has an authored LessonSpec and valid 20 questions + mark sums
+    for (g in grades) {
+      for (sub in subjects) {
+        val lessonScenariosQ1 = mutableSetOf<String>()
+        val lessonSubQsQ1 = mutableSetOf<String>()
+        val lessonAnswersQ1 = mutableSetOf<String>()
+        val lessonRubricsQ1 = mutableSetOf<String>()
+
+        val lessonScenariosQ13 = mutableSetOf<String>()
+        val lessonSubQsQ13 = mutableSetOf<String>()
+        val lessonAnswersQ13 = mutableSetOf<String>()
+        val lessonRubricsQ13 = mutableSetOf<String>()
+
+        for (setNum in 1..25) {
+          assertTrue(
+            "Missing exact LessonSpec for Grade $g $sub Set $setNum",
+            LessonSpecRegistry.hasExactSpec(g, sub, setNum)
+          )
+
+          val items = ComprehensiveStructuredEssayRepository.getQuestions(g, sub, setNum)
+          assertEquals("Grade $g $sub Set $setNum size", 20, items.size)
+
+          for (item in items) {
+            assertTrue("Blank title in $g $sub $setNum #${item.questionIndexInSet}", item.topicSinhala.isNotBlank())
+            assertTrue("Blank scenario in $g $sub $setNum #${item.questionIndexInSet}", item.mainScenario.isNotBlank())
+            assertTrue("Empty subQuestions in $g $sub $setNum #${item.questionIndexInSet}", item.subQuestions.isNotEmpty())
+            assertEquals(
+              "Marks mismatch in Grade $g $sub Set $setNum #${item.questionIndexInSet}",
+              item.totalMarks,
+              item.subQuestions.sumOf { it.marksAllocated }
+            )
+            for (sq in item.subQuestions) {
+              assertTrue("Blank sub-question in $g $sub $setNum", sq.questionText.isNotBlank())
+              assertTrue("Blank modelAnswer in $g $sub $setNum", sq.modelAnswer.isNotBlank())
+              assertTrue("Empty keyPoints in $g $sub $setNum", sq.keyPoints.isNotEmpty())
+              assertTrue("Blank keyPoint in $g $sub $setNum", sq.keyPoints.all { it.isNotBlank() })
+            }
+          }
+
+          val q1 = items.first { it.questionIndexInSet == 1 }
+          lessonScenariosQ1.add(q1.mainScenario)
+          lessonSubQsQ1.add(q1.subQuestions.joinToString("|") { it.questionText })
+          lessonAnswersQ1.add(q1.subQuestions.joinToString("|") { it.modelAnswer })
+          lessonRubricsQ1.add(q1.subQuestions.joinToString("|") { it.keyPoints.joinToString(",") })
+
+          val q13 = items.first { it.questionIndexInSet == 13 }
+          lessonScenariosQ13.add(q13.mainScenario)
+          lessonSubQsQ13.add(q13.subQuestions.joinToString("|") { it.questionText })
+          lessonAnswersQ13.add(q13.subQuestions.joinToString("|") { it.modelAnswer })
+          lessonRubricsQ13.add(q13.subQuestions.joinToString("|") { it.keyPoints.joinToString(",") })
+        }
+
+        assertEquals("Structured scenarios must be unique across 25 lessons ($g $sub)", 25, lessonScenariosQ1.size)
+        assertEquals("Structured sub-questions must be unique across 25 lessons ($g $sub)", 25, lessonSubQsQ1.size)
+        assertEquals("Structured model answers must be unique across 25 lessons ($g $sub)", 25, lessonAnswersQ1.size)
+        assertEquals("Structured rubrics must be unique across 25 lessons ($g $sub)", 25, lessonRubricsQ1.size)
+
+        assertEquals("Essay scenarios must be unique across 25 lessons ($g $sub)", 25, lessonScenariosQ13.size)
+        assertEquals("Essay sub-questions must be unique across 25 lessons ($g $sub)", 25, lessonSubQsQ13.size)
+        assertEquals("Essay model answers must be unique across 25 lessons ($g $sub)", 25, lessonAnswersQ13.size)
+        assertEquals("Essay rubrics must be unique across 25 lessons ($g $sub)", 25, lessonRubricsQ13.size)
+      }
+    }
+
+    // 2. Switching grades (9 vs 10 vs 11) must change scenario, sub-questions, answers, and rubrics
+    for (sub in subjects) {
+      for (setNum in 1..25) {
+        val byGrade = grades.map { g -> ComprehensiveStructuredEssayRepository.getQuestions(g, sub, setNum) }
+        val q1ByGrade = byGrade.map { it.first { item -> item.questionIndexInSet == 1 } }
+        val q13ByGrade = byGrade.map { it.first { item -> item.questionIndexInSet == 13 } }
+
+        assertEquals("Grade scenarios must differ for $sub Set $setNum (Structured)", 3, q1ByGrade.map { it.mainScenario }.distinct().size)
+        assertEquals("Grade sub-questions must differ for $sub Set $setNum (Structured)", 3, q1ByGrade.map { it.subQuestions.joinToString("|") { sq -> sq.questionText } }.distinct().size)
+        assertEquals("Grade model answers must differ for $sub Set $setNum (Structured)", 3, q1ByGrade.map { it.subQuestions.joinToString("|") { sq -> sq.modelAnswer } }.distinct().size)
+        assertEquals("Grade rubrics must differ for $sub Set $setNum (Structured)", 3, q1ByGrade.map { it.subQuestions.joinToString("|") { sq -> sq.keyPoints.joinToString(",") } }.distinct().size)
+
+        assertEquals("Grade scenarios must differ for $sub Set $setNum (Essay)", 3, q13ByGrade.map { it.mainScenario }.distinct().size)
+        assertEquals("Grade sub-questions must differ for $sub Set $setNum (Essay)", 3, q13ByGrade.map { it.subQuestions.joinToString("|") { sq -> sq.questionText } }.distinct().size)
+        assertEquals("Grade model answers must differ for $sub Set $setNum (Essay)", 3, q13ByGrade.map { it.subQuestions.joinToString("|") { sq -> sq.modelAnswer } }.distinct().size)
+        assertEquals("Grade rubrics must differ for $sub Set $setNum (Essay)", 3, q13ByGrade.map { it.subQuestions.joinToString("|") { sq -> sq.keyPoints.joinToString(",") } }.distinct().size)
+      }
+    }
+  }
+
+  @Test
   fun testTrueFalse500SetUniqueness() {
     val grades = listOf(9, 10, 11)
     val subjects = TrueFalseSubject.values()

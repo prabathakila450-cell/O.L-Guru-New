@@ -16,6 +16,13 @@ object StructuredEssayDynamicContentProvider {
     qIndex: Int,
     setNumber: Int
   ): List<StructuredSubQuestion> {
+    if (LessonSpecRegistry.supportsSubject(subject)) {
+      return if (type.equals("STRUCTURED", ignoreCase = true)) {
+        LessonSpecRegistry.buildStructuredSubQuestions(grade, subject, cleanTheme, qIndex, setNumber)
+      } else {
+        LessonSpecRegistry.buildEssaySubQuestions(grade, subject, cleanTheme, qIndex, setNumber)
+      }
+    }
     return if (type.equals("STRUCTURED", ignoreCase = true)) {
       StructuredQuestionBankTemplates.getStructuredSubQuestions(grade, subject, cleanTheme, qIndex, setNumber)
     } else {
@@ -24,8 +31,8 @@ object StructuredEssayDynamicContentProvider {
   }
 
   /**
-   * Generates a 100% unique question title and scenario context for each question (1..20) in a set.
-   * Guarantees that no two questions in the same set share the same title or scenario.
+   * Generates a 100% unique, grade-, subject-, and lesson-specific question title and scenario context
+   * for each question (1..20) in a set.
    */
   fun getTitleAndScenario(
     grade: String,
@@ -35,6 +42,9 @@ object StructuredEssayDynamicContentProvider {
     qIndex: Int,
     setNumber: Int
   ): Pair<String, String> {
+    if (LessonSpecRegistry.supportsSubject(subject)) {
+      return LessonSpecRegistry.getTitleAndScenario(grade, subject, cleanTheme, type, qIndex, setNumber)
+    }
     val q = qIndex.coerceIn(1, 20)
 
     return when {
