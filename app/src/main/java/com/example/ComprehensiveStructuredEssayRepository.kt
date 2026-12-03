@@ -58,17 +58,17 @@ object ComprehensiveStructuredEssayRepository {
     setNumber: Int? = null,
     typeFilter: String? = null // "STRUCTURED", "ESSAY", or null
   ): List<StructuredEssayItem> {
-    val all500 = generate500Questions(grade, subject)
-    val setFiltered = if (setNumber != null && setNumber in 1..25) {
-      all500.filter { it.setNumber == setNumber }
+    val items = if (setNumber != null && setNumber in 1..25) {
+      val themes = getUnitThemesForSubject(grade, subject)
+      generateSetQuestions(grade, subject, setNumber, themes)
     } else {
-      all500
+      generate500Questions(grade, subject)
     }
 
     return if (typeFilter != null) {
-      setFiltered.filter { it.type.equals(typeFilter, ignoreCase = true) }
+      items.filter { it.type.equals(typeFilter, ignoreCase = true) }
     } else {
-      setFiltered
+      items
     }
   }
 
@@ -934,38 +934,50 @@ object ComprehensiveStructuredEssayRepository {
     val themes = getUnitThemesForSubject(grade, subject)
 
     for (setNum in 1..25) {
-      val unitTheme = themes.getOrElse(setNum - 1) { "$grade ශ්‍රේණිය $subject - කාණ්ඩය $setNum" }
-      val seenTitles = mutableSetOf<String>()
+      list.addAll(generateSetQuestions(grade, subject, setNum, themes))
+    }
 
-      for (qIndexInSet in 1..20) {
-        val globalIndex = (setNum - 1) * 20 + qIndexInSet
-        val isStructured = qIndexInSet <= 12 // 1-12 Structured, 13-20 Essay
-        val type = if (isStructured) "STRUCTURED" else "ESSAY"
+    return list
+  }
 
-        var item = createCurriculumAlignedItem(
-          id = "sq_${grade}_${subject.hashCode()}_${globalIndex}",
-          grade = grade,
-          subject = subject,
-          setNumber = setNum,
-          questionIndexInSet = qIndexInSet,
-          globalIndex = globalIndex,
-          unitTheme = unitTheme,
-          type = type
-        )
+  private fun generateSetQuestions(
+    grade: String,
+    subject: String,
+    setNum: Int,
+    themes: List<String>
+  ): List<StructuredEssayItem> {
+    val list = ArrayList<StructuredEssayItem>(20)
+    val unitTheme = themes.getOrElse(setNum - 1) { "$grade ශ්‍රේණිය $subject - කාණ්ඩය $setNum" }
+    val seenTitles = mutableSetOf<String>()
 
-        if (seenTitles.contains(item.topicSinhala)) {
-          val cleanTheme = unitTheme.substringAfter(". ").trim()
-          val uniqueTitle = if (type == "STRUCTURED") {
-            "$cleanTheme: විශේෂිත ව්‍යුහගත ප්‍රශ්නය අංක $qIndexInSet"
-          } else {
-            "$cleanTheme (රචනා ප්‍රශ්නය ${qIndexInSet - 12}): විශේෂිත විග්‍රහය #$qIndexInSet"
-          }
-          item = item.copy(topicSinhala = uniqueTitle)
+    for (qIndexInSet in 1..20) {
+      val globalIndex = (setNum - 1) * 20 + qIndexInSet
+      val isStructured = qIndexInSet <= 12 // 1-12 Structured, 13-20 Essay
+      val type = if (isStructured) "STRUCTURED" else "ESSAY"
+
+      var item = createCurriculumAlignedItem(
+        id = "sq_${grade}_${subject.hashCode()}_${globalIndex}",
+        grade = grade,
+        subject = subject,
+        setNumber = setNum,
+        questionIndexInSet = qIndexInSet,
+        globalIndex = globalIndex,
+        unitTheme = unitTheme,
+        type = type
+      )
+
+      if (seenTitles.contains(item.topicSinhala)) {
+        val cleanTheme = unitTheme.substringAfter(". ").trim()
+        val uniqueTitle = if (type == "STRUCTURED") {
+          "$cleanTheme: විශේෂිත ව්‍යුහගත ප්‍රශ්නය අංක $qIndexInSet"
+        } else {
+          "$cleanTheme (රචනා ප්‍රශ්නය ${qIndexInSet - 12}): විශේෂිත විග්‍රහය #$qIndexInSet"
         }
-        seenTitles.add(item.topicSinhala)
-
-        list.add(item)
+        item = item.copy(topicSinhala = uniqueTitle)
       }
+      seenTitles.add(item.topicSinhala)
+
+      list.add(item)
     }
 
     return list

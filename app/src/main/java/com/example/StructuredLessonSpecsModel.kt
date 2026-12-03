@@ -96,34 +96,41 @@ object LessonSpecRegistry {
   private fun specKey(grade: String, subjectKey: String, setNumber: Int): String =
     "${normalizeGrade(grade)}|$subjectKey|${setNumber.coerceIn(1, 25)}"
 
-  private val specMap: Map<String, LessonSpec> by lazy {
-    val allSpecs = ArrayList<LessonSpec>(750)
-    allSpecs.addAll(ScienceLessonSpecs.specs)
-    allSpecs.addAll(MathLessonSpecs.specs)
-    allSpecs.addAll(HistoryLessonSpecs.specs)
-    allSpecs.addAll(IctLessonSpecs.specs)
-    allSpecs.addAll(BuddhismLessonSpecs.specs)
-    allSpecs.addAll(SinhalaLessonSpecs.specs)
-    allSpecs.addAll(EnglishLessonSpecs.specs)
-    allSpecs.addAll(GeographyLessonSpecs.specs)
-    allSpecs.addAll(CivicsLessonSpecs.specs)
-    allSpecs.addAll(CommerceLessonSpecs.specs)
+  private val subjectMaps = java.util.concurrent.ConcurrentHashMap<String, Map<String, LessonSpec>>()
 
-    val map = HashMap<String, LessonSpec>(allSpecs.size * 2)
-    for (spec in allSpecs) {
-      map[specKey(spec.grade, spec.subjectKey, spec.setNumber)] = spec
+  private fun mapForSubject(subjectKey: String): Map<String, LessonSpec> =
+    subjectMaps.getOrPut(subjectKey) {
+      val list = when (subjectKey) {
+        KEY_SCIENCE -> ScienceLessonSpecs.specs
+        KEY_MATH -> MathLessonSpecs.specs
+        KEY_HISTORY -> HistoryLessonSpecs.specs
+        KEY_ICT -> IctLessonSpecs.specs
+        KEY_BUDDHISM -> BuddhismLessonSpecs.specs
+        KEY_SINHALA -> SinhalaLessonSpecs.specs
+        KEY_ENGLISH -> EnglishLessonSpecs.specs
+        KEY_GEOGRAPHY -> GeographyLessonSpecs.specs
+        KEY_CIVICS -> CivicsLessonSpecs.specs
+        KEY_COMMERCE -> CommerceLessonSpecs.specs
+        else -> ScienceLessonSpecs.specs
+      }
+      val map = HashMap<String, LessonSpec>(list.size * 2)
+      for (spec in list) {
+        map[specKey(spec.grade, spec.subjectKey, spec.setNumber)] = spec
+      }
+      map
     }
-    map
-  }
 
-  fun hasExactSpec(grade: String, subject: String, setNumber: Int): Boolean =
-    supportsSubject(subject) && specMap.containsKey(specKey(grade, normalizeSubject(subject), setNumber))
+  fun hasExactSpec(grade: String, subject: String, setNumber: Int): Boolean {
+    if (!supportsSubject(subject)) return false
+    val subjectKey = normalizeSubject(subject)
+    return mapForSubject(subjectKey).containsKey(specKey(grade, subjectKey, setNumber))
+  }
 
   fun findSpec(grade: String, subject: String, cleanTheme: String, setNumber: Int): LessonSpec {
     val normGrade = normalizeGrade(grade)
     val subjectKey = normalizeSubject(subject)
     val clampedSet = setNumber.coerceIn(1, 25)
-    return specMap[specKey(normGrade, subjectKey, clampedSet)]
+    return mapForSubject(subjectKey)[specKey(normGrade, subjectKey, clampedSet)]
       ?: LessonSpec(
         grade = normGrade,
         subjectKey = subjectKey,
