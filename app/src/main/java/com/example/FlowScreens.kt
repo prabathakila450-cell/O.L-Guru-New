@@ -100,7 +100,6 @@ fun GradesHomeScreen(
   onGradeSelected: (String) -> Unit,
   onOpenAddModal: () -> Unit,
   onOpenAnalytics: () -> Unit = {},
-  onOpenStructuredEssay: () -> Unit = {},
   onOpenFormulaHandbook: () -> Unit = {},
   onOpenVoiceQuiz: () -> Unit = {},
   onOpenEnglishBuilder: () -> Unit = {},
@@ -557,23 +556,13 @@ fun GradesHomeScreen(
           )
         }
 
-        // Row 3: Structured Essays & Formulas/Timelines
+        // Row 3: Formulas/Timelines & Live Mock Exam Hall
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
           FeatureSubCardWithBg(
-            title = "5. ව්‍යුහගත/රචනා",
-            subtitle = "Marking Schemes",
-            emoji = "📝",
-            badgeText = "ESSAY",
-            badgeColor = Color(0xFF9333EA),
-            modifier = Modifier.weight(1f),
-            onClick = onOpenStructuredEssay
-          )
-
-          FeatureSubCardWithBg(
-            title = "6. සූත්‍ර & Timeline",
+            title = "5. සූත්‍ර & Timeline",
             subtitle = "Handbook & Rules",
             emoji = "🧮",
             badgeText = "FORMULA",
@@ -581,15 +570,9 @@ fun GradesHomeScreen(
             modifier = Modifier.weight(1f),
             onClick = onOpenFormulaHandbook
           )
-        }
 
-        // Row 4: Live Mock Exam Hall & Formula Solver
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
           FeatureSubCardWithBg(
-            title = "7. සජීවී Exam Hall",
+            title = "6. සජීවී Exam Hall",
             subtitle = "OMR Simulator",
             emoji = "🏛️",
             badgeText = "EXAM",
@@ -597,9 +580,15 @@ fun GradesHomeScreen(
             modifier = Modifier.weight(1f),
             onClick = onOpenMockExam
           )
+        }
 
+        // Row 4: Formula Solver & Trilingual Glossary
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
           FeatureSubCardWithBg(
-            title = "8. සූත්‍ර විසඳුම්කරු",
+            title = "7. සූත්‍ර විසඳුම්කරු",
             subtitle = "පියවරෙන් පියවර Solver",
             emoji = "🧮",
             badgeText = "SOLVER",
@@ -607,15 +596,9 @@ fun GradesHomeScreen(
             modifier = Modifier.weight(1f),
             onClick = onOpenFormulaSolver
           )
-        }
 
-        // Row 5: Trilingual Glossary & Past Paper Simulator
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
           FeatureSubCardWithBg(
-            title = "9. ත්‍රිභාෂා ශබ්දකෝෂය",
+            title = "8. ත්‍රිභාෂා ශබ්දකෝෂය",
             subtitle = "විද්‍යාව/ගණිතය/ICT",
             emoji = "📖",
             badgeText = "GLOSSARY",
@@ -623,9 +606,15 @@ fun GradesHomeScreen(
             modifier = Modifier.weight(1f),
             onClick = onOpenTriLingualGlossary
           )
+        }
 
+        // Row 5: Past Paper Simulator & Short Answer Evaluation
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
           FeatureSubCardWithBg(
-            title = "10. Past Paper Simulator",
+            title = "9. Past Paper Simulator",
             subtitle = "වසර අනුව Timed Exam",
             emoji = "⏱️",
             badgeText = "EXAM",
@@ -633,15 +622,9 @@ fun GradesHomeScreen(
             modifier = Modifier.weight(1f),
             onClick = onOpenTimedPastPaperSimulator
           )
-        }
 
-        // Row 6: Short Answer Evaluation
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
           FeatureSubCardWithBg(
-            title = "11. කෙටි පිළිතුරු ඇගයීම",
+            title = "10. කෙටි පිළිතුරු ඇගයීම",
             subtitle = "Marking Scheme පරීක්ෂාව",
             emoji = "✍️",
             badgeText = "Q&A SUITE",
@@ -651,13 +634,13 @@ fun GradesHomeScreen(
           )
         }
 
-        // Row 7: Matching / Timeline & True/False 500
+        // Row 6: Matching / Timeline & True/False 500
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
           FeatureSubCardWithBg(
-            title = "13. ගැලපීම් & කාලරේඛා",
+            title = "11. ගැලපීම් & කාලරේඛා",
             subtitle = "Matching & Timeline",
             emoji = "🧩",
             badgeText = "MATCHING",
@@ -667,7 +650,7 @@ fun GradesHomeScreen(
           )
 
           FeatureSubCardWithBg(
-            title = "14. 09/10/11 සත්‍ය/අසත්‍ය & Quiz",
+            title = "12. 09/10/11 සත්‍ය/අසත්‍ය & Quiz",
             subtitle = "විෂයකට ප්‍රශ්න 500 • කාණ්ඩ 30",
             emoji = "⚖️",
             badgeText = "500 Qs",
@@ -793,7 +776,6 @@ fun FeatureSubCardWithBg(
     "SAVED" -> Color(0xFF1E1B4B) to Color(0xFF4338CA)
     "VOICE AI" -> Color(0xFF7F1D1D) to Color(0xFFB91C1C)
     "STATS" -> Color(0xFF1E3A8A) to Color(0xFF2563EB)
-    "ESSAY" -> Color(0xFF581C87) to Color(0xFF7E22CE)
     "FORMULA" -> Color(0xFF064E3B) to Color(0xFF059669)
     "EXAM" -> Color(0xFF881337) to Color(0xFFBE123C)
     "TOPICS" -> Color(0xFF0C4A6E) to Color(0xFF0284C7)
@@ -1551,7 +1533,6 @@ fun SubjectContentScreen(
   onOpenFlashcards: () -> Unit = {},
   onOpenPdfAtPage: (pdfUrl: String, title: String, page: Int) -> Unit = { _, _, _ -> },
   onOpenAnalytics: () -> Unit = {},
-  onOpenStructuredEssay: () -> Unit = {},
   onOpenFormulaHandbook: () -> Unit = {},
   onOpenVoiceQuiz: () -> Unit = {},
   onOpenEnglishBuilder: () -> Unit = {},
@@ -2114,17 +2095,7 @@ fun SubjectContentScreen(
         }
 
         isSinhala -> {
-          // සිංහල: රචනා (Structured Essays), විචාර ධාරා (Literature Reader), වියරණ (Grammar & Flashcards), නිර්දේශය (Syllabus)
-          tools.add(
-            SubjectQuickAction(
-              icon = "📝",
-              label = "රචනා",
-              bgColor = Color(0xFFFAF5FF),
-              borderColor = Color(0xFFE9D5FF),
-              textColor = Color(0xFF7E22CE),
-              onClick = onOpenStructuredEssay
-            )
-          )
+          // සිංහල: විචාර ධාරා (Literature Reader), වියරණ (Grammar & Flashcards), නිර්දේශය (Syllabus)
           tools.add(
             SubjectQuickAction(
               icon = "📖",
@@ -2161,17 +2132,7 @@ fun SubjectContentScreen(
         }
 
         isHistory -> {
-          // ඉතිහාසය: රචනා (Structured Essays), කාලරේඛා (Timelines), නිර්දේශය (Syllabus)
-          tools.add(
-            SubjectQuickAction(
-              icon = "📝",
-              label = "රචනා",
-              bgColor = Color(0xFFFAF5FF),
-              borderColor = Color(0xFFE9D5FF),
-              textColor = Color(0xFF7E22CE),
-              onClick = onOpenStructuredEssay
-            )
-          )
+          // ඉතිහාසය: කාලරේඛා (Timelines), නිර්දේශය (Syllabus)
           tools.add(
             SubjectQuickAction(
               icon = "⏳",
@@ -2195,7 +2156,7 @@ fun SubjectContentScreen(
         }
 
         isEnglish -> {
-          // English: Words (Vocabulary Builder), Writing (Structured Essays), Grammar (Short Notes), Syllabus
+          // English: Words (Vocabulary Builder), Grammar (Short Notes), Syllabus
           tools.add(
             SubjectQuickAction(
               icon = "🔤",
@@ -2204,16 +2165,6 @@ fun SubjectContentScreen(
               borderColor = Color(0xFFFDE68A),
               textColor = Color(0xFFB45309),
               onClick = onOpenEnglishBuilder
-            )
-          )
-          tools.add(
-            SubjectQuickAction(
-              icon = "📝",
-              label = "Writing",
-              bgColor = Color(0xFFFAF5FF),
-              borderColor = Color(0xFFE9D5FF),
-              textColor = Color(0xFF7E22CE),
-              onClick = onOpenStructuredEssay
             )
           )
           tools.add(
@@ -2239,7 +2190,7 @@ fun SubjectContentScreen(
         }
 
         isGeo -> {
-          // භූගෝල විද්‍යාව: සිතියම් (Topo Maps Auto-Check), රචනා (Geography Essays), කරුණු (Key Concepts), නිර්දේශය (Syllabus)
+          // භූගෝල විද්‍යාව: සිතියම් (Topo Maps Auto-Check), කරුණු (Key Concepts), නිර්දේශය (Syllabus)
           tools.add(
             SubjectQuickAction(
               icon = "🗺️",
@@ -2248,16 +2199,6 @@ fun SubjectContentScreen(
               borderColor = Color(0xFFA7F3D0),
               textColor = Color(0xFF047857),
               onClick = onOpenGeographyAutoCheck
-            )
-          )
-          tools.add(
-            SubjectQuickAction(
-              icon = "📝",
-              label = "රචනා",
-              bgColor = Color(0xFFFAF5FF),
-              borderColor = Color(0xFFE9D5FF),
-              textColor = Color(0xFF7E22CE),
-              onClick = onOpenStructuredEssay
             )
           )
           tools.add(
@@ -2283,7 +2224,7 @@ fun SubjectContentScreen(
         }
 
         isCommerce -> {
-          // ව්‍යාපාර හා ගිණුම්කරණය: සමීකරණ (Accounting Equations), සටහන් (Sandu Theory 76 Pages), රචනා (Business Essays), නිර්දේශය (Syllabus)
+          // ව්‍යාපාර හා ගිණුම්කරණය: සමීකරණ (Accounting Equations), සටහන් (Sandu Theory 76 Pages), නිර්දේශය (Syllabus)
           tools.add(
             SubjectQuickAction(
               icon = "🧮",
@@ -2309,16 +2250,6 @@ fun SubjectContentScreen(
           )
           tools.add(
             SubjectQuickAction(
-              icon = "📝",
-              label = "රචනා",
-              bgColor = Color(0xFFFAF5FF),
-              borderColor = Color(0xFFE9D5FF),
-              textColor = Color(0xFF7E22CE),
-              onClick = onOpenStructuredEssay
-            )
-          )
-          tools.add(
-            SubjectQuickAction(
               icon = "📑",
               label = "නිර්දේශය",
               bgColor = Color(0xFFFFFBEB),
@@ -2330,7 +2261,7 @@ fun SubjectContentScreen(
         }
 
         isIct -> {
-          // ICT: සංකල්ප (Logic & Formulas), විවරණ (Structured Theory), පුහුණුව (Flashcards), නිර්දේශය (Syllabus)
+          // ICT: සංකල්ප (Logic & Formulas), පුහුණුව (Flashcards), නිර්දේශය (Syllabus)
           tools.add(
             SubjectQuickAction(
               icon = "💻",
@@ -2339,16 +2270,6 @@ fun SubjectContentScreen(
               borderColor = Color(0xFFBBF7D0),
               textColor = Color(0xFF15803D),
               onClick = onOpenFormulaHandbook
-            )
-          )
-          tools.add(
-            SubjectQuickAction(
-              icon = "📝",
-              label = "විවරණ",
-              bgColor = Color(0xFFFAF5FF),
-              borderColor = Color(0xFFE9D5FF),
-              textColor = Color(0xFF7E22CE),
-              onClick = onOpenStructuredEssay
             )
           )
           tools.add(
@@ -2594,7 +2515,7 @@ fun SubjectContentScreen(
         }
 
         isAesthetic -> {
-          // සෞන්දර්ය විෂයන් (සංගීතය, නර්තනය, නාට්‍ය, චිත්‍ර): Viva (Voice Practical & Viva), රචනා (Theory Essays), ප්‍රායෝගික (Practicals), නිර්දේශය (Syllabus)
+          // සෞන්දර්ය විෂයන් (සංගීතය, නර්තනය, නාට්‍ය, චිත්‍ර): Viva (Voice Practical & Viva), ප්‍රායෝගික (Practicals), නිර්දේශය (Syllabus)
           tools.add(
             SubjectQuickAction(
               icon = "🎙️",
@@ -2603,16 +2524,6 @@ fun SubjectContentScreen(
               borderColor = Color(0xFFFECACA),
               textColor = Color(0xFFB91C1C),
               onClick = onOpenVoiceQuiz
-            )
-          )
-          tools.add(
-            SubjectQuickAction(
-              icon = "📝",
-              label = "රචනා",
-              bgColor = Color(0xFFFAF5FF),
-              borderColor = Color(0xFFE9D5FF),
-              textColor = Color(0xFF7E22CE),
-              onClick = onOpenStructuredEssay
             )
           )
           tools.add(
@@ -2638,17 +2549,7 @@ fun SubjectContentScreen(
         }
 
         isBuddhism -> {
-          // බුද්ධ ධර්මය & ආගමික විෂයන්: රචනා (Dhamma Essays), කරුණු (Teachings / Gathas), නිර්දේශය (Syllabus)
-          tools.add(
-            SubjectQuickAction(
-              icon = "📝",
-              label = "රචනා",
-              bgColor = Color(0xFFFAF5FF),
-              borderColor = Color(0xFFE9D5FF),
-              textColor = Color(0xFF7E22CE),
-              onClick = onOpenStructuredEssay
-            )
-          )
+          // බුද්ධ ධර්මය & ආගමික විෂයන්: කරුණු (Teachings / Gathas), නිර්දේශය (Syllabus)
           tools.add(
             SubjectQuickAction(
               icon = "🪷",
@@ -2672,17 +2573,7 @@ fun SubjectContentScreen(
         }
 
         isCivic -> {
-          // පුරවැසි අධ්‍යාපනය: රචනා (Civics Essays), ව්‍යවස්ථාව (Constitution / Flashcards), නිර්දේශය (Syllabus)
-          tools.add(
-            SubjectQuickAction(
-              icon = "📝",
-              label = "රචනා",
-              bgColor = Color(0xFFFAF5FF),
-              borderColor = Color(0xFFE9D5FF),
-              textColor = Color(0xFF7E22CE),
-              onClick = onOpenStructuredEssay
-            )
-          )
+          // පුරවැසි අධ්‍යාපනය: ව්‍යවස්ථාව (Constitution / Flashcards), නිර්දේශය (Syllabus)
           tools.add(
             SubjectQuickAction(
               icon = "🏛️",
@@ -2706,17 +2597,7 @@ fun SubjectContentScreen(
         }
 
         isAgri || isHealthOrHomeSci -> {
-          // කෘෂිකර්මය / සෞඛ්‍යය / ගෘහ විද්‍යාව: රචනා (Structured Essays), ප්‍රායෝගික (Practicals), නිර්දේශය (Syllabus)
-          tools.add(
-            SubjectQuickAction(
-              icon = "📝",
-              label = "රචනා",
-              bgColor = Color(0xFFFAF5FF),
-              borderColor = Color(0xFFE9D5FF),
-              textColor = Color(0xFF7E22CE),
-              onClick = onOpenStructuredEssay
-            )
-          )
+          // කෘෂිකර්මය / සෞඛ්‍යය / ගෘහ විද්‍යාව: ප්‍රායෝගික (Practicals), නිර්දේශය (Syllabus)
           tools.add(
             SubjectQuickAction(
               icon = "💡",
@@ -2740,7 +2621,7 @@ fun SubjectContentScreen(
         }
 
         isForeignLanguage -> {
-          // භාෂා: Words (Vocab Builder), Writing (Essays), Oral (Speaking / Viva), Syllabus
+          // භාෂා: Words (Vocab Builder), Oral (Speaking / Viva), Syllabus
           tools.add(
             SubjectQuickAction(
               icon = "🔤",
@@ -2749,16 +2630,6 @@ fun SubjectContentScreen(
               borderColor = Color(0xFFFDE68A),
               textColor = Color(0xFFB45309),
               onClick = onOpenEnglishBuilder
-            )
-          )
-          tools.add(
-            SubjectQuickAction(
-              icon = "📝",
-              label = "Writing",
-              bgColor = Color(0xFFFAF5FF),
-              borderColor = Color(0xFFE9D5FF),
-              textColor = Color(0xFF7E22CE),
-              onClick = onOpenStructuredEssay
             )
           )
           tools.add(
@@ -2785,16 +2656,6 @@ fun SubjectContentScreen(
 
         else -> {
           // General default:
-          tools.add(
-            SubjectQuickAction(
-              icon = "📝",
-              label = "රචනා",
-              bgColor = Color(0xFFFAF5FF),
-              borderColor = Color(0xFFE9D5FF),
-              textColor = Color(0xFF7E22CE),
-              onClick = onOpenStructuredEssay
-            )
-          )
           tools.add(
             SubjectQuickAction(
               icon = "⚡",

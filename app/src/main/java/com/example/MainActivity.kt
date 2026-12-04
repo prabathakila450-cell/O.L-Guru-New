@@ -2046,7 +2046,7 @@ fun StudentPortalApp() {
       currentScreen == "GRADE_10_11_MATH_SHORT_NOTES" || currentScreen == "GRADE_10_11_COMMERCE_SHORT_NOTES" -> {
         currentScreen = if (selectedSubjectItem != null) "CONTENT" else "HOME"
       }
-      currentScreen in listOf("ANALYTICS", "STRUCTURED_ESSAY", "FORMULA_HANDBOOK", "VOICE_QUIZ", "ENGLISH_BUILDER", "FLASHCARDS_HUB", "SPOKEN_ENGLISH_VOICE", "BOOKMARKS_HUB", "EYE_CARE_HUB", "HISTORY_MAPS_AUTO_CHECKER", "MISTAKE_NOTEBOOK", "MOCK_EXAM") -> {
+      currentScreen in listOf("ANALYTICS", "FORMULA_HANDBOOK", "VOICE_QUIZ", "ENGLISH_BUILDER", "FLASHCARDS_HUB", "SPOKEN_ENGLISH_VOICE", "BOOKMARKS_HUB", "EYE_CARE_HUB", "HISTORY_MAPS_AUTO_CHECKER", "MISTAKE_NOTEBOOK", "MOCK_EXAM") -> {
         currentScreen = "HOME"
         selectedTabNav = 0
       }
@@ -2146,12 +2146,6 @@ fun StudentPortalApp() {
                     2 -> {
                       requireFeatureAccess {
                         selectedTabNav = 2
-                        currentScreen = "STRUCTURED_ESSAY"
-                      }
-                    }
-                    3 -> {
-                      requireFeatureAccess {
-                        selectedTabNav = 3
                         val cat = when {
                           selectedSubjectItem != null && selectedSubjectItem?.nameSinhala?.contains("විද්‍යාව") == true && selectedSubjectItem?.nameSinhala?.contains("භූගෝල") != true -> "SCIENCE"
                           selectedSubjectItem != null && selectedSubjectItem?.nameSinhala?.contains("ගණිත") == true -> "MATH"
@@ -2167,9 +2161,9 @@ fun StudentPortalApp() {
                         currentScreen = "FORMULA_HANDBOOK"
                       }
                     }
-                    4 -> {
+                    3 -> {
                       requireFeatureAccess {
-                        selectedTabNav = 4
+                        selectedTabNav = 3
                         currentScreen = "VOICE_DOUBT_SOLVER"
                       }
                     }
@@ -2323,17 +2317,8 @@ fun StudentPortalApp() {
               initialFormulaCategory = category
               initialFormulaQuery = searchQuery
               currentScreen = "FORMULA_HANDBOOK"
-              selectedTabNav = 3
+              selectedTabNav = 2
             }
-          }
-        )
-      } else if (effectiveScreen == "STRUCTURED_ESSAY") {
-        // FEATURE 3: STRUCTURED & ESSAY PRACTICE HUB
-        StructuredEssayHubScreen(
-          grade = selectedGrade,
-          onBack = {
-            currentScreen = "HOME"
-            selectedTabNav = 0
           }
         )
       } else if (effectiveScreen == "FORMULA_HANDBOOK") {
@@ -2965,12 +2950,6 @@ fun StudentPortalApp() {
                   selectedTabNav = 1
                 }
               },
-              onOpenStructuredEssay = {
-                requireFeatureAccess {
-                  currentScreen = "STRUCTURED_ESSAY"
-                  selectedTabNav = 2
-                }
-              },
               onOpenFormulaHandbook = {
                 requireFeatureAccess {
                   val cat = when {
@@ -2986,7 +2965,7 @@ fun StudentPortalApp() {
                   initialFormulaCategory = cat
                   initialFormulaQuery = ""
                   currentScreen = "FORMULA_HANDBOOK"
-                  selectedTabNav = 3
+                  selectedTabNav = 2
                 }
               },
               onOpenVoiceQuiz = {
@@ -3109,7 +3088,7 @@ fun StudentPortalApp() {
               },
               onOpenVoiceDoubtSolver = {
                 requireFeatureAccess {
-                  selectedTabNav = 4
+                  selectedTabNav = 3
                   currentScreen = "VOICE_DOUBT_SOLVER"
                 }
               },
@@ -3224,10 +3203,6 @@ fun StudentPortalApp() {
                 currentScreen = "ANALYTICS"
                 selectedTabNav = 1
               },
-              onOpenStructuredEssay = {
-                currentScreen = "STRUCTURED_ESSAY"
-                selectedTabNav = 2
-              },
               onOpenFormulaHandbook = {
                 val cat = when {
                   selectedSubjectItem?.nameSinhala?.contains("විද්‍යාව") == true && selectedSubjectItem?.nameSinhala?.contains("භූගෝල") != true -> "SCIENCE"
@@ -3242,7 +3217,7 @@ fun StudentPortalApp() {
                 initialFormulaCategory = cat
                 initialFormulaQuery = ""
                 currentScreen = "FORMULA_HANDBOOK"
-                selectedTabNav = 3
+                selectedTabNav = 2
               },
               onOpenSpecialMasterFeatures = { section ->
                 requireFeatureAccess {
@@ -3297,7 +3272,7 @@ fun StudentPortalApp() {
               },
               onOpenVoiceDoubtSolver = {
                 requireFeatureAccess {
-                  selectedTabNav = 4
+                  selectedTabNav = 3
                   currentScreen = "VOICE_DOUBT_SOLVER"
                 }
               }
@@ -7667,7 +7642,6 @@ fun PortalBottomNavigation(
         listOf(
           Triple("මුල", Icons.Default.Home, "nav_home"),
           Triple("ප්‍රගතිය", Icons.Default.WorkspacePremium, "nav_analytics"),
-          Triple("රචනා", Icons.Default.Description, "nav_essay"),
           Triple("සූත්‍ර", Icons.Default.MenuBook, "nav_formulas"),
           Triple("AI", Icons.Default.AutoAwesome, "nav_ai_tutor")
         )
@@ -7675,7 +7649,6 @@ fun PortalBottomNavigation(
         listOf(
           Triple("මුල් පිටුව", Icons.Default.Home, "nav_home"),
           Triple("ප්‍රගතිය", Icons.Default.WorkspacePremium, "nav_analytics"),
-          Triple("රචනා/ප්‍රශ්න", Icons.Default.Description, "nav_essay"),
           Triple("සූත්‍ර", Icons.Default.MenuBook, "nav_formulas"),
           Triple("AI Tutor", Icons.Default.AutoAwesome, "nav_ai_tutor")
         )

@@ -2174,16 +2174,25 @@ fun EmptySearchResultNotice() {
 @Composable
 fun HistoryEssayGuideSubSection(grade: String) {
   val essays = remember(grade) {
-    ComprehensiveStructuredEssayRepository.getQuestions(
-      grade = grade,
-      subject = "ඉතිහාසය"
-    ).filter { it.type == "ESSAY" }
+    if (grade == "10") {
+      listOf(
+        "ශ්‍රී ලංකාවේ පැරණි වාරි ශිෂ්ටාචාරය සහ කෘෂිකර්මාන්තය" to "අනුරාධපුර හා පොළොන්නරු යුගවල වැව් පද්ධති, බිසෝකොටුවේ තාක්ෂණය සහ රාජ්‍ය අනුග්‍රහය පිළිබඳ විමසුම.",
+        "අනුරාධපුර රාජධානියේ ස්වර්ණමය යුගය හා දේශපාලන සංවිධානය" to "මහින්දාගමනය, දුටුගැමුණු හා වළගම්බා රජවරුන්ගේ සේවාවන් සහ ආගමික සංස්කෘතික දියුණුව.",
+        "පොළොන්නරු රාජධානිය සහ විදේශ සබඳතා" to "I වන විජයබාහු සහ මහා පරාක්‍රමබාහු රජවරුන්ගේ පාලන ප්‍රතිපත්ති, ආර්ථික දියුණුව හා වෙළඳ සබඳතා."
+      )
+    } else {
+      listOf(
+        "යුරෝපීය ජාතීන්ගේ පැමිණීම සහ උඩරට රාජධානිය" to "පෘතුගීසි, ලන්දේසි හා ඉංග්‍රීසි පාලනයට එරෙහිව සිංහල රජවරුන් ගෙන ගිය සටන් හා 1815 උඩරට ගිවිසුම.",
+        "බ්‍රිතාන්‍ය යටත්විජිත පාලනය හා ආර්ථික ප්‍රතිසංස්කරණ" to "කෝල්බෲක්-කැමරන් ප්‍රතිසංස්කරණ, වතු කර්මාන්තයේ ව්‍යාප්තිය සහ 1818 හා 1848 නිදහස් සටන්.",
+        "ශ්‍රී ලංකාවේ ජාතික පුනරුදය සහ 1948 නිදහස" to "ආගමික හා සංස්කෘතික පුනරුද ව්‍යාපාර, ආණ්ඩුක්‍රම ප්‍රතිසංස්කරණ සහ නිදහස දිනා ගැනීමේ ක්‍රියාවලිය."
+      )
+    }
   }
 
   Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
     Text("රචනා ලිවීමේ සැකිලි සහ ආදර්ශ පිළිතුරු", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
     Spacer(modifier = Modifier.height(8.dp))
-    essays.forEach { essay ->
+    essays.forEach { (topic, scenario) ->
       Card(
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
         colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
@@ -2191,9 +2200,9 @@ fun HistoryEssayGuideSubSection(grade: String) {
         border = BorderStroke(1.dp, Color(0xFF334155))
       ) {
         Column(modifier = Modifier.padding(10.dp)) {
-          Text(essay.topicSinhala, fontWeight = FontWeight.Bold, color = Color(0xFFFDE68A), fontSize = 12.5.sp)
+          Text(topic, fontWeight = FontWeight.Bold, color = Color(0xFFFDE68A), fontSize = 12.5.sp)
           Spacer(modifier = Modifier.height(4.dp))
-          Text(essay.mainScenario, fontSize = 11.sp, color = Color(0xFFE2E8F0), lineHeight = 16.sp)
+          Text(scenario, fontSize = 11.sp, color = Color(0xFFE2E8F0), lineHeight = 16.sp)
         }
       }
     }
