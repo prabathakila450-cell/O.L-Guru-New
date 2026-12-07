@@ -829,81 +829,84 @@ private fun GeoPdfViewerDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            securePolicy = AppSecurityManager.getSecureFlagPolicy()
+            securePolicy = AppSecurityManager.getPdfSecureFlagPolicy()
         )
     ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = Color(0xFF0F172A)
+        PdfScreenSecurityGuard(
+            watermarkIdentifier = "10/11 භූගෝල විද්‍යාව PDF",
+            showWatermark = true,
+            disableSelection = true,
+            onCloseRequested = onDismiss
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xFF1E293B))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = "වසන්න", tint = Color.White)
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Column {
-                            Text(
-                                text = "10/11 භූගෝල විද්‍යාව කෙටි සටහන් මුල් PDF ගොනුව",
-                                color = Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Google Drive Secure Viewer (පිටු 93 ක්)",
-                                color = Color(0xFF94A3B8),
-                                fontSize = 10.5.sp
-                            )
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = Color(0xFF0F172A)
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF1E293B))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = onDismiss) {
+                                Icon(Icons.Default.Close, contentDescription = "වසන්න", tint = Color.White)
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Column {
+                                Text(
+                                    text = "10/11 භූගෝල විද්‍යාව කෙටි සටහන් මුල් PDF ගොනුව",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Google Drive Secure Viewer (පිටු 93 ක්)",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 10.5.sp
+                                )
+                            }
                         }
                     }
+                    AndroidView(
+                        factory = { context ->
+                            WebView(context).apply {
+                                AppSecurityManager.hardenPdfWebView(this)
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.loadWithOverviewMode = true
+                                settings.useWideViewPort = true
+                                settings.builtInZoomControls = true
+                                settings.displayZoomControls = false
+                                setDownloadListener { _, _, _, _, _ ->
+                                    android.widget.Toast.makeText(context, "🔒 PDF භාගත කිරීම (Download) අවහිර කර ඇත!", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                                webViewClient = object : WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
+                                        val dest = request?.url?.toString() ?: ""
+                                        if (dest.contains("export=download", ignoreCase = true) ||
+                                            dest.contains("&download=", ignoreCase = true) ||
+                                            dest.contains("uc?export=download", ignoreCase = true)
+                                        ) {
+                                            android.widget.Toast.makeText(context, "🔒 PDF භාගත කිරීම (Download) අවහිර කර ඇත!", android.widget.Toast.LENGTH_SHORT).show()
+                                            return true
+                                        }
+                                        return false
+                                    }
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        super.onPageFinished(view, url)
+                                        view?.evaluateJavascript(AppSecurityManager.getPdfWebViewAntiCaptureJs(), null)
+                                    }
+                                }
+                                loadUrl(pdfUrl)
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
-                AndroidView(
-                    factory = { context ->
-                        WebView(context).apply {
-                            isLongClickable = AppSecurityManager.isAdminSession
-                            isHapticFeedbackEnabled = AppSecurityManager.isAdminSession
-                            setOnLongClickListener { !AppSecurityManager.isAdminSession }
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.loadWithOverviewMode = true
-                            settings.useWideViewPort = true
-                            settings.builtInZoomControls = true
-                            settings.displayZoomControls = false
-                            setDownloadListener { _, _, _, _, _ ->
-                                AppSecurityManager.canDownloadOrOpenExternal(context)
-                            }
-                            webViewClient = object : WebViewClient() {
-                                override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
-                                    val dest = request?.url?.toString() ?: ""
-                                    if (!AppSecurityManager.isAdminSession && (dest.contains("export=download", ignoreCase = true) || dest.contains("&download=", ignoreCase = true))) {
-                                        android.widget.Toast.makeText(context, "🔒 PDF භාගත කිරීම (Download) අවහිර කර ඇත!", android.widget.Toast.LENGTH_SHORT).show()
-                                        return true
-                                    }
-                                    return false
-                                }
-                                override fun onPageFinished(view: WebView?, url: String?) {
-                                    super.onPageFinished(view, url)
-                                    if (!AppSecurityManager.isAdminSession) {
-                                        view?.evaluateJavascript(
-                                            "javascript:(function(){var s=document.createElement('style');s.innerHTML='div[aria-label=\"Download\"],div[aria-label=\"Print\"],div[aria-label=\"Pop-out\"],.ndfHFb-c4YZDc-Wrql6b,button[title=\"Download\"],button[title=\"Print\"]{display:none!important;pointer-events:none!important;}';(document.head||document.documentElement).appendChild(s);document.documentElement.style.webkitUserSelect='none';document.documentElement.style.userSelect='none';document.addEventListener('copy',function(e){e.preventDefault();},true);document.addEventListener('cut',function(e){e.preventDefault();},true);document.addEventListener('contextmenu',function(e){e.preventDefault();},true);})()",
-                                            null
-                                        )
-                                    }
-                                }
-                            }
-                            loadUrl(pdfUrl)
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
             }
         }
     }

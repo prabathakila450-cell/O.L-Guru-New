@@ -3338,67 +3338,66 @@ fun EnglishMasterClassScreen(
       onDismissRequest = { internalShowPdfModal = false },
       properties = DialogProperties(
         usePlatformDefaultWidth = false,
-        securePolicy = AppSecurityManager.getSecureFlagPolicy()
+        securePolicy = AppSecurityManager.getPdfSecureFlagPolicy()
       )
     ) {
-      Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = Color(0xFF0F172A)
+      PdfScreenSecurityGuard(
+        watermarkIdentifier = "10/11 English Class PDF",
+        showWatermark = true,
+        disableSelection = true,
+        onCloseRequested = { internalShowPdfModal = false }
       ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-          Surface(color = Color(0xFF1E293B), modifier = Modifier.fillMaxWidth()) {
-            Row(
-              modifier = Modifier.fillMaxWidth().padding(12.dp),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically
-            ) {
-              Text(internalPdfTitle, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, modifier = Modifier.weight(1f))
-              IconButton(onClick = { internalShowPdfModal = false }) {
-                Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+        Surface(
+          modifier = Modifier.fillMaxSize(),
+          color = Color(0xFF0F172A)
+        ) {
+          Column(modifier = Modifier.fillMaxSize()) {
+            Surface(color = Color(0xFF1E293B), modifier = Modifier.fillMaxWidth()) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Text(internalPdfTitle, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, modifier = Modifier.weight(1f))
+                IconButton(onClick = { internalShowPdfModal = false }) {
+                  Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                }
               }
             }
+            AndroidView(
+              factory = { ctx ->
+                WebView(ctx).apply {
+                  AppSecurityManager.hardenPdfWebView(this)
+                  settings.javaScriptEnabled = true
+                  settings.domStorageEnabled = true
+                  settings.loadWithOverviewMode = true
+                  settings.useWideViewPort = true
+                  setDownloadListener { _, _, _, _, _ ->
+                    Toast.makeText(ctx, "🔒 PDF භාගත කිරීම (Download) අවහිර කර ඇත!", Toast.LENGTH_SHORT).show()
+                  }
+                  webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
+                      val dest = request?.url?.toString() ?: ""
+                      if (dest.contains("export=download", ignoreCase = true) ||
+                        dest.contains("&download=", ignoreCase = true) ||
+                        dest.contains("uc?export=download", ignoreCase = true)
+                      ) {
+                        Toast.makeText(ctx, "🔒 PDF භාගත කිරීම (Download) අවහිර කර ඇත!", Toast.LENGTH_SHORT).show()
+                        return true
+                      }
+                      return false
+                    }
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                      super.onPageFinished(view, url)
+                      view?.evaluateJavascript(AppSecurityManager.getPdfWebViewAntiCaptureJs(), null)
+                    }
+                  }
+                  loadUrl(internalPdfUrl)
+                }
+              },
+              modifier = Modifier.fillMaxSize()
+            )
           }
-          AndroidView(
-            factory = { ctx ->
-              WebView(ctx).apply {
-                isLongClickable = AppSecurityManager.isAdminSession
-                isHapticFeedbackEnabled = AppSecurityManager.isAdminSession
-                setOnLongClickListener { !AppSecurityManager.isAdminSession }
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                settings.loadWithOverviewMode = true
-                settings.useWideViewPort = true
-                setDownloadListener { downloadUrl, _, _, _, _ ->
-                  if (AppSecurityManager.canDownloadOrOpenExternal(ctx)) {
-                    try {
-                      ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl)))
-                    } catch (_: Exception) {}
-                  }
-                }
-                webViewClient = object : WebViewClient() {
-                  override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
-                    val dest = request?.url?.toString() ?: ""
-                    if (!AppSecurityManager.isAdminSession && (dest.contains("export=download", ignoreCase = true) || dest.contains("&download=", ignoreCase = true))) {
-                      Toast.makeText(ctx, "🔒 PDF භාගත කිරීම (Download) අවහිර කර ඇත!", Toast.LENGTH_SHORT).show()
-                      return true
-                    }
-                    return false
-                  }
-                  override fun onPageFinished(view: WebView?, url: String?) {
-                    super.onPageFinished(view, url)
-                    if (!AppSecurityManager.isAdminSession) {
-                      view?.evaluateJavascript(
-                        "javascript:(function(){var s=document.createElement('style');s.innerHTML='div[aria-label=\"Download\"],div[aria-label=\"Print\"],div[aria-label=\"Pop-out\"],.ndfHFb-c4YZDc-Wrql6b,button[title=\"Download\"],button[title=\"Print\"]{display:none!important;pointer-events:none!important;}';(document.head||document.documentElement).appendChild(s);document.documentElement.style.webkitUserSelect='none';document.documentElement.style.userSelect='none';document.addEventListener('copy',function(e){e.preventDefault();},true);document.addEventListener('cut',function(e){e.preventDefault();},true);document.addEventListener('contextmenu',function(e){e.preventDefault();},true);})()",
-                        null
-                      )
-                    }
-                  }
-                }
-                loadUrl(internalPdfUrl)
-              }
-            },
-            modifier = Modifier.fillMaxSize()
-          )
         }
       }
     }

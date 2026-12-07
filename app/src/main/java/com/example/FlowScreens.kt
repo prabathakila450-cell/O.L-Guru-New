@@ -1549,8 +1549,10 @@ fun SubjectContentScreen(
   onOpenGrade11TermTestPortal: (Grade11WebSource, String?, Int?) -> Unit = { _, _, _ -> },
   onOpenInteractiveQaHub: (QaHubTab) -> Unit = {},
   onOpenVoiceDoubtSolver: () -> Unit = {},
-  initialSearchQuery: String = ""
+  initialSearchQuery: String = "",
+  onCachedSubjectPdfClick: ((title: String, pdfUri: String?, isPasswordProtected: Boolean, password: String?) -> Unit)? = null
 ) {
+  val openSubjectPdf = onCachedSubjectPdfClick ?: onPdfClick
   var showDeleteConfirmDialog by remember { mutableStateOf(false) }
   var itemToDeleteTitle by remember { mutableStateOf("") }
   var pendingDeleteAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -2901,7 +2903,7 @@ fun SubjectContentScreen(
         ScienceGrade10And11MasterHub(
           currentGrade = grade,
           onOpenFullReader = { pdfUrl ->
-            onPdfClick("10 හා 11 ශ්‍රේණි විද්‍යාව විෂය නිර්දේශ Hub", pdfUrl, false, null)
+            openSubjectPdf("10 හා 11 ශ්‍රේණි විද්‍යාව විෂය නිර්දේශ Hub", pdfUrl, false, null)
           }
         )
 
@@ -2971,7 +2973,7 @@ fun SubjectContentScreen(
               }
               OutlinedButton(
                 onClick = {
-                  onPdfClick(
+                  openSubjectPdf(
                     "10 හා 11 ශ්‍රේණි - විද්‍යාව පූර්ණ කෙටි සටහන් සංග්‍රහය (PDF)",
                     Grade10And11ScienceShortNotesRepository.SCIENCE_GR11_FULL_PDF,
                     false,
@@ -3055,7 +3057,7 @@ fun SubjectContentScreen(
               }
               OutlinedButton(
                 onClick = {
-                  onPdfClick(
+                  openSubjectPdf(
                     "11 ශ්‍රේණිය - විද්‍යාව ප්‍රශ්න 500 විශේෂ කෙටි සටහන් සහ ප්‍රශ්නෝත්තර සංග්‍රහය (PDF)",
                     Science500Repository.pdfDriveUrl,
                     false,
@@ -3223,7 +3225,7 @@ fun SubjectContentScreen(
               }
               OutlinedButton(
                 onClick = {
-                  onPdfClick(
+                  openSubjectPdf(
                     "10 සහ 11 ශ්‍රේණි - භූගෝල විද්‍යාව කෙටි සටහන් සහ ප්‍රශ්නෝත්තර සංග්‍රහය (PDF)",
                     GeographyAutoCheckerRepository.pdfDriveUrl,
                     false,
@@ -4256,7 +4258,7 @@ fun SubjectContentScreen(
                 scienceDiagramsInitialPage = 1
                 showScienceDiagramsReader = true
               } else {
-                onPdfClick(note.topicSinhala, note.pdfUri, note.isPasswordProtected, note.password)
+                openSubjectPdf(note.topicSinhala, note.pdfUri, note.isPasswordProtected, note.password)
               }
             },
             onDelete = if (isAdmin) {
@@ -4280,7 +4282,7 @@ fun SubjectContentScreen(
                 scienceDiagramsInitialPage = 1
                 showScienceDiagramsReader = true
               } else {
-                onPdfClick(note.topicSinhala, note.pdfUri, note.isPasswordProtected, note.password)
+                openSubjectPdf(note.topicSinhala, note.pdfUri, note.isPasswordProtected, note.password)
               }
             },
             onOpenQuiz = {

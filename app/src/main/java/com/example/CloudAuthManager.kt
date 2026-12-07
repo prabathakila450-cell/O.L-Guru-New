@@ -29,11 +29,23 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import kotlin.coroutines.resume
+
+enum class OperationType(val value: String) {
+    CREATE("create"),
+    UPDATE("update"),
+    DELETE("delete"),
+    LIST("list"),
+    GET("get"),
+    WRITE("write"),
+}
 
 object CloudAuthManager {
     private const val TAG = "CloudAuthManager"
@@ -231,7 +243,129 @@ object CloudAuthManager {
     }
 
     private fun buildDocId(usernameOrPhone: String): String {
-        return normalizePhoneKey(usernameOrPhone)
+        val norm = normalizePhoneKey(usernameOrPhone)
+        return if (isValidSingleSegmentDocId(norm)) norm else ""
+    }
+
+    fun isValidSingleSegmentDocId(docId: String?): Boolean {
+        val clean = docId?.trim().orEmpty()
+        return clean.isNotBlank() && !clean.contains("/") && clean != "." && clean != ".."
+    }
+
+    fun resolveCandidateUserDocIds(user: UserAccount): List<String> {
+        val candidates = LinkedHashSet<String>()
+        val exactCloudId = user.cloudDocId.trim()
+        if (isValidSingleSegmentDocId(exactCloudId)) {
+            candidates.add(exactCloudId)
+        }
+
+        val cleanPhone = user.usernameOrPhone.trim()
+        val normPhone = normalizePhoneKey(cleanPhone)
+        if (isValidSingleSegmentDocId(normPhone)) {
+            candidates.add(normPhone)
+        }
+
+        val legacyLower = cleanPhone.lowercase().replace("+", "").replace(" ", "")
+        if (isValidSingleSegmentDocId(legacyLower)) {
+            candidates.add(legacyLower)
+        }
+
+        val legacyRaw = cleanPhone.replace("+", "").replace(" ", "")
+        if (isValidSingleSegmentDocId(legacyRaw)) {
+            candidates.add(legacyRaw)
+        }
+
+        if (isValidSingleSegmentDocId(cleanPhone)) {
+            candidates.add(cleanPhone)
+        }
+
+        if (candidates.isEmpty() && isValidSingleSegmentDocId(user.id)) {
+            candidates.add(user.id.trim())
+        }
+        return candidates.toList()
+    }
+
+    fun resolvePrimaryDeleteDocumentPath(user: UserAccount): String {
+        val primaryId = resolveCandidateUserDocIds(user).firstOrNull()
+        return if (!primaryId.isNullOrBlank()) {
+            "$COLLECTION_USERS/$primaryId"
+        } else {
+            val fallback = user.cloudDocId.ifBlank { user.usernameOrPhone.ifBlank { user.id } }.trim()
+            "$COLLECTION_USERS/$fallback"
+        }
+    }
+
+    fun matchesDeletedUserRecord(candidate: UserAccount, deletedTarget: UserAccount): Boolean {
+        val candCloud = candidate.cloudDocId.trim()
+        val delCloud = deletedTarget.cloudDocId.trim()
+        if (candCloud.isNotBlank() && delCloud.isNotBlank()) {
+            return candCloud == delCloud
+        }
+        val candId = candidate.id.trim()
+        val delId = deletedTarget.id.trim()
+        if (candId.isNotBlank() && delId.isNotBlank() && candId == delId) {
+            return true
+        }
+        val candPhone = normalizePhoneKey(candidate.usernameOrPhone)
+        val delPhone = normalizePhoneKey(deletedTarget.usernameOrPhone)
+        return candPhone.isNotBlank() && delPhone.isNotBlank() && candPhone == delPhone
+    }
+
+    fun isPermissionDeniedError(error: Throwable?): Boolean {
+        if (error == null) return false
+        if (error is CloudDeleteFailureException && error.isPermissionDenied) return true
+        return generateSequence(error) { it.cause }.any { cause ->
+            (cause is FirebaseFirestoreException && cause.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) ||
+                (cause.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true) ||
+                (cause.message?.contains("Missing or insufficient permissions", ignoreCase = true) == true)
+        }
+    }
+
+    class CloudDeleteFailureException(
+        val documentPath: String,
+        val isPermissionDenied: Boolean,
+        message: String,
+        cause: Throwable? = null
+    ) : Exception(message, cause)
+
+    fun handleFirestoreError(exception: Throwable, operationType: OperationType, path: String?): String {
+        val causes = generateSequence(exception) { it.cause }
+        val rootError = causes.firstOrNull { it is FirebaseFirestoreException }
+            ?: causes.firstOrNull { it !is CancellationException }
+            ?: exception
+
+        val authInfoJson = try {
+            val currentUser = FirebaseAuth.getInstance().currentUser
+            val providerInfoList = currentUser?.providerData?.map { provider ->
+                JSONObject().apply {
+                    put("providerId", provider.providerId)
+                    put("email", provider.email)
+                }
+            } ?: emptyList()
+
+            JSONObject().apply {
+                put("userId", currentUser?.uid)
+                put("email", currentUser?.email)
+                put("emailVerified", currentUser?.isEmailVerified)
+                put("tenantId", currentUser?.tenantId)
+                put("providerInfo", JSONArray(providerInfoList))
+            }
+        } catch (_: Throwable) {
+            JSONObject()
+        }
+
+        val errorInfoJson = JSONObject().apply {
+            put("error", rootError.message ?: rootError.toString())
+            put("operationType", operationType.value)
+            put("path", path)
+            put("authInfo", authInfoJson)
+        }
+
+        val jsonString = errorInfoJson.toString()
+        try {
+            Log.e("FirestoreError", "Firestore Error: $jsonString")
+        } catch (_: Throwable) {}
+        return jsonString
     }
 
     private fun parseUserDocument(doc: com.google.firebase.firestore.DocumentSnapshot): UserAccount? {
@@ -247,7 +381,8 @@ object CloudAuthManager {
         return parsed.copy(
             isApproved = rawApproved,
             requestedGradePackage = normPkg,
-            approvedGrades = normGrades
+            approvedGrades = normGrades,
+            cloudDocId = doc.id
         )
     }
 
@@ -446,57 +581,225 @@ object CloudAuthManager {
         }
     }
 
-    suspend fun deleteUserFromCloud(context: Context, usernameOrPhone: String): Result<Unit> {
+    suspend fun deleteUserFromCloud(context: Context, usernameOrPhone: String): Result<Unit> =
+        deleteUserFromCloud(context, UserAccount(usernameOrPhone = usernameOrPhone))
+
+    suspend fun deleteUserFromCloud(context: Context, user: UserAccount): Result<Unit> {
         return try {
             val db = getFirestore(context)
                 ?: return Result.failure(IllegalStateException("Firebase Cloud unavailable"))
-            val docId = buildDocId(usernameOrPhone)
-            if (docId.isBlank()) return Result.success(Unit)
-
-            db.collection(COLLECTION_USERS).document(docId).delete().await()
-            val legacyId = usernameOrPhone.trim().lowercase().replace("+", "").replace(" ", "")
-            if (legacyId.isNotBlank() && legacyId != docId) {
-                try {
-                    db.collection(COLLECTION_USERS).document(legacyId).delete().await()
-                } catch (_: Exception) {}
+            val docIds = resolveCandidateUserDocIds(user)
+            if (docIds.isEmpty()) {
+                return Result.failure(
+                    CloudDeleteFailureException(
+                        documentPath = resolvePrimaryDeleteDocumentPath(user),
+                        isPermissionDenied = false,
+                        message = "වලංගු Cloud Document ID එකක් නොමැත."
+                    )
+                )
             }
-            Log.d(TAG, "User deleted from cloud: $docId")
+
+            val primaryDocId = docIds.first()
+            val primaryRef = db.collection(COLLECTION_USERS).document(primaryDocId)
+            try {
+                primaryRef.delete().await()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.DELETE, primaryRef.path)
+                return Result.failure(
+                    CloudDeleteFailureException(
+                        documentPath = primaryRef.path,
+                        isPermissionDenied = isPermissionDeniedError(e),
+                        message = if (isPermissionDeniedError(e)) {
+                            "PERMISSION_DENIED: '${primaryRef.path}' මකාදැමීමට අවසර නැත."
+                        } else {
+                            e.localizedMessage ?: "Cloud මකාදැමීම අසාර්ථකයි"
+                        },
+                        cause = e
+                    )
+                )
+            }
+
+            for (secondaryDocId in docIds.drop(1)) {
+                val secRef = db.collection(COLLECTION_USERS).document(secondaryDocId)
+                try {
+                    val secSnap = secRef.get(Source.SERVER).await()
+                    if (secSnap.exists()) {
+                        secRef.delete().await()
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (secErr: Exception) {
+                    if (isPermissionDeniedError(secErr)) {
+                        handleFirestoreError(secErr, OperationType.DELETE, secRef.path)
+                        return Result.failure(
+                            CloudDeleteFailureException(
+                                documentPath = secRef.path,
+                                isPermissionDenied = true,
+                                message = "PERMISSION_DENIED: '${secRef.path}' මකාදැමීමට අවසර නැත.",
+                                cause = secErr
+                            )
+                        )
+                    }
+                }
+            }
+            Log.d(TAG, "User deleted from cloud: ${primaryRef.path}")
             Result.success(Unit)
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             Log.e(TAG, "Error deleting user from cloud", e)
             Result.failure(e)
         }
     }
 
-    suspend fun deleteUserFromCloudVerified(context: Context, usernameOrPhone: String): Result<Unit> {
+    suspend fun deleteUserFromCloudVerified(context: Context, usernameOrPhone: String): Result<Unit> =
+        deleteUserFromCloudVerified(context, UserAccount(usernameOrPhone = usernameOrPhone))
+
+    suspend fun deleteUserFromCloudVerified(context: Context, user: UserAccount): Result<Unit> {
         return try {
             if (!hasProperInternet(context)) {
                 return Result.failure(IOException("No validated internet connection"))
             }
             val db = getFirestore(context)
                 ?: return Result.failure(IllegalStateException("Firebase Cloud unavailable"))
-            val docId = buildDocId(usernameOrPhone)
-            if (docId.isBlank()) return Result.success(Unit)
 
-            val docRef = db.collection(COLLECTION_USERS).document(docId)
-            withTimeout(15_000L) { docRef.delete().await() }
-            val legacyId = usernameOrPhone.trim().lowercase().replace("+", "").replace(" ", "")
-            if (legacyId.isNotBlank() && legacyId != docId) {
+            val candidateIds = resolveCandidateUserDocIds(user)
+            if (candidateIds.isEmpty()) {
+                return Result.failure(
+                    CloudDeleteFailureException(
+                        documentPath = resolvePrimaryDeleteDocumentPath(user),
+                        isPermissionDenied = false,
+                        message = "වලංගු Cloud Document ID එකක් සොයාගත නොහැකි විය."
+                    )
+                )
+            }
+
+            val refsToVerifyDeleted = LinkedHashMap<String, com.google.firebase.firestore.DocumentReference>()
+            val primaryDocId = candidateIds.first()
+            val primaryRef = db.collection(COLLECTION_USERS).document(primaryDocId)
+
+            try {
+                withTimeout(15_000L) { primaryRef.delete().await() }
+                refsToVerifyDeleted[primaryRef.path] = primaryRef
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.DELETE, primaryRef.path)
+                return Result.failure(
+                    CloudDeleteFailureException(
+                        documentPath = primaryRef.path,
+                        isPermissionDenied = isPermissionDeniedError(e),
+                        message = if (isPermissionDeniedError(e)) {
+                            "PERMISSION_DENIED: Cloud Firestore හි '${primaryRef.path}' මකාදැමීමට අවසර නැත (Missing or insufficient permissions)."
+                        } else {
+                            e.localizedMessage ?: "Cloud මකාදැමීම අසාර්ථකයි"
+                        },
+                        cause = e
+                    )
+                )
+            }
+
+            // Clean up any duplicate/legacy document IDs for this user without ever swallowing PERMISSION_DENIED
+            for (altId in candidateIds.drop(1)) {
+                val altRef = db.collection(COLLECTION_USERS).document(altId)
                 try {
-                    withTimeout(10_000L) { db.collection(COLLECTION_USERS).document(legacyId).delete().await() }
-                } catch (_: Exception) {}
+                    val altSnap = withTimeout(10_000L) { altRef.get(Source.SERVER).await() }
+                    if (altSnap.exists()) {
+                        withTimeout(15_000L) { altRef.delete().await() }
+                        refsToVerifyDeleted[altRef.path] = altRef
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (altErr: Exception) {
+                    if (isPermissionDeniedError(altErr)) {
+                        handleFirestoreError(altErr, OperationType.DELETE, altRef.path)
+                        return Result.failure(
+                            CloudDeleteFailureException(
+                                documentPath = altRef.path,
+                                isPermissionDenied = true,
+                                message = "PERMISSION_DENIED: Cloud Firestore හි '${altRef.path}' මකාදැමීමට අවසර නැත (Missing or insufficient permissions).",
+                                cause = altErr
+                            )
+                        )
+                    } else if (isTransientNetworkError(altErr)) {
+                        return Result.failure(altErr)
+                    }
+                }
             }
-            val checkSnap = withTimeout(10_000L) { docRef.get(Source.SERVER).await() }
-            if (checkSnap.exists()) {
-                return Result.failure(IOException("Cloud delete verification failed"))
+
+            // If cloudDocId was unknown locally, also check by exact usernameOrPhone field in case Firestore doc used an auto-ID
+            if (user.cloudDocId.isBlank() && user.usernameOrPhone.isNotBlank()) {
+                try {
+                    val querySnap = withTimeout(10_000L) {
+                        db.collection(COLLECTION_USERS)
+                            .whereEqualTo("usernameOrPhone", user.usernameOrPhone.trim())
+                            .get(Source.SERVER)
+                            .await()
+                    }
+                    for (matchedDoc in querySnap.documents) {
+                        val matchedRef = matchedDoc.reference
+                        if (!refsToVerifyDeleted.containsKey(matchedRef.path)) {
+                            withTimeout(15_000L) { matchedRef.delete().await() }
+                            refsToVerifyDeleted[matchedRef.path] = matchedRef
+                        }
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (qErr: Exception) {
+                    if (isPermissionDeniedError(qErr)) {
+                        handleFirestoreError(qErr, OperationType.DELETE, COLLECTION_USERS)
+                        return Result.failure(
+                            CloudDeleteFailureException(
+                                documentPath = primaryRef.path,
+                                isPermissionDenied = true,
+                                message = "PERMISSION_DENIED: Cloud Firestore හි '${primaryRef.path}' පරීක්ෂා කිරීමට/මකාදැමීමට අවසර නැත.",
+                                cause = qErr
+                            )
+                        )
+                    }
+                }
             }
-            Log.d(TAG, "User verified deleted from cloud server: $docId")
+
+            // Server verification pass: ensure every targeted document is truly gone on Cloud Server
+            for ((path, ref) in refsToVerifyDeleted) {
+                val checkSnap = withTimeout(10_000L) { ref.get(Source.SERVER).await() }
+                if (checkSnap.exists()) {
+                    return Result.failure(
+                        CloudDeleteFailureException(
+                            documentPath = path,
+                            isPermissionDenied = false,
+                            message = "Cloud server verification failed: document still exists at '$path'."
+                        )
+                    )
+                }
+            }
+
+            Log.d(TAG, "User verified deleted from cloud server: ${refsToVerifyDeleted.keys}")
             Result.success(Unit)
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
+            val targetPath = resolvePrimaryDeleteDocumentPath(user)
+            handleFirestoreError(e, OperationType.DELETE, targetPath)
             Log.e(TAG, "Error verifying user deletion from cloud", e)
-            Result.failure(e)
+            Result.failure(
+                if (e is CloudDeleteFailureException) {
+                    e
+                } else {
+                    CloudDeleteFailureException(
+                        documentPath = targetPath,
+                        isPermissionDenied = isPermissionDeniedError(e),
+                        message = if (isPermissionDeniedError(e)) {
+                            "PERMISSION_DENIED: Cloud Firestore හි '$targetPath' මකාදැමීමට අවසර නැත (Missing or insufficient permissions)."
+                        } else {
+                            e.localizedMessage ?: "Cloud මකාදැමීම අසාර්ථකයි"
+                        },
+                        cause = e
+                    )
+                }
+            )
         }
     }
 

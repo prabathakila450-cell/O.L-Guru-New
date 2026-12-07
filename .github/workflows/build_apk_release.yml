@@ -9,6 +9,9 @@ on:
 permissions:
   contents: write
 
+env:
+  NEW_DIRECT_DOWNLOAD_URL: "https://github.com/prabathakila450-cell/O-L-Guru/releases/latest/download/app-debug.apk"
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -140,6 +143,9 @@ jobs:
             1. Scroll down to the **Assets** section below.
             2. Click on **`app-debug.apk`** to download it directly.
             3. Open the file on your Android device to install.
+
+            #### 🔗 Direct Download Link:
+            - **[⬇️ Direct Download APK](${{ env.NEW_DIRECT_DOWNLOAD_URL }})**
           draft: false
           prerelease: false
           fail_on_unmatched_files: true

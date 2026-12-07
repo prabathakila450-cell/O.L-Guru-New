@@ -110,10 +110,6 @@ fun SinhalaShortNotesPdfReaderDialog(
   var selectedUnitFilter by remember { mutableIntStateOf(0) } // 0 = all
   val bookmarks = remember { mutableStateListOf<Int>() }
 
-  val context = LocalContext.current
-  val clipboardManager = LocalClipboardManager.current
-  var showCopiedToast by remember { mutableStateOf(false) }
-
   val currentPage = remember(currentPageNumber) {
     SinhalaVicharaDharaPdfBookletRepository.getPage(currentPageNumber)
   }
@@ -122,10 +118,15 @@ fun SinhalaShortNotesPdfReaderDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(
       usePlatformDefaultWidth = false,
-      securePolicy = AppSecurityManager.getSecureFlagPolicy()
+      securePolicy = AppSecurityManager.getPdfSecureFlagPolicy()
     )
   ) {
-    ConditionalDisableSelection(disabled = !AppSecurityManager.isAdminSession) {
+    PdfScreenSecurityGuard(
+      watermarkIdentifier = "සිංහල විචාර ධාරා PDF",
+      showWatermark = true,
+      disableSelection = true,
+      onCloseRequested = onDismiss
+    ) {
       Surface(
         modifier = Modifier
           .fillMaxSize()
@@ -611,23 +612,6 @@ fun SinhalaShortNotesPdfReaderDialog(
                         fontWeight = FontWeight.Bold,
                         fontSize = (12.5 * fontSizeMultiplier).sp
                       )
-
-                      IconButton(
-                        onClick = {
-                          val allText = page.modelAnswerParagraphs.joinToString("\n\n")
-                          if (AppSecurityManager.copyTextIfAdmin(context, "model_answer", allText, "පිටපත් විය!")) {
-                            showCopiedToast = true
-                          }
-                        },
-                        modifier = Modifier.size(30.dp)
-                      ) {
-                        Icon(
-                          imageVector = Icons.Default.Share,
-                          contentDescription = "Copy text",
-                          tint = readerTheme.accentColor,
-                          modifier = Modifier.size(16.dp)
-                        )
-                      }
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
@@ -739,7 +723,7 @@ fun SinhalaShortNotesPdfReaderDialog(
   if (showJumpDialog) {
     Dialog(
       onDismissRequest = { showJumpDialog = false },
-      properties = DialogProperties(securePolicy = AppSecurityManager.getSecureFlagPolicy())
+      properties = DialogProperties(securePolicy = AppSecurityManager.getPdfSecureFlagPolicy())
     ) {
       Surface(
         shape = RoundedCornerShape(16.dp),
@@ -823,7 +807,7 @@ fun SinhalaShortNotesPdfReaderDialog(
   if (showThemeDialog) {
     Dialog(
       onDismissRequest = { showThemeDialog = false },
-      properties = DialogProperties(securePolicy = AppSecurityManager.getSecureFlagPolicy())
+      properties = DialogProperties(securePolicy = AppSecurityManager.getPdfSecureFlagPolicy())
     ) {
       Surface(
         shape = RoundedCornerShape(16.dp),

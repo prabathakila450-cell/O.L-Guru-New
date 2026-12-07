@@ -116,10 +116,15 @@ fun ScienceDiagramsPdfReaderDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(
       usePlatformDefaultWidth = false,
-      securePolicy = AppSecurityManager.getSecureFlagPolicy()
+      securePolicy = AppSecurityManager.getPdfSecureFlagPolicy()
     )
   ) {
-    ConditionalDisableSelection(disabled = !AppSecurityManager.isAdminSession) {
+    PdfScreenSecurityGuard(
+      watermarkIdentifier = "10/11 විද්‍යාව රූ සටහන් PDF",
+      showWatermark = true,
+      disableSelection = true,
+      onCloseRequested = onDismiss
+    ) {
       Surface(
         modifier = Modifier
           .fillMaxSize()
@@ -733,7 +738,7 @@ fun ScienceDiagramsPdfReaderDialog(
   if (showJumpDialog) {
     Dialog(
       onDismissRequest = { showJumpDialog = false },
-      properties = DialogProperties(securePolicy = AppSecurityManager.getSecureFlagPolicy())
+      properties = DialogProperties(securePolicy = AppSecurityManager.getPdfSecureFlagPolicy())
     ) {
       Card(
         shape = RoundedCornerShape(16.dp),
@@ -813,7 +818,7 @@ fun ScienceDiagramsPdfReaderDialog(
   if (showThemeDialog) {
     Dialog(
       onDismissRequest = { showThemeDialog = false },
-      properties = DialogProperties(securePolicy = AppSecurityManager.getSecureFlagPolicy())
+      properties = DialogProperties(securePolicy = AppSecurityManager.getPdfSecureFlagPolicy())
     ) {
       Card(
         shape = RoundedCornerShape(16.dp),

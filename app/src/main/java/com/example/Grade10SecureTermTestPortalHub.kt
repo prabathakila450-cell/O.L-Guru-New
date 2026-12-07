@@ -162,14 +162,6 @@ fun Grade10SecureTermTestPortalScreen(
   onBack: () -> Unit
 ) {
   val context = LocalContext.current
-  val activity = context as? Activity
-
-  DisposableEffect(activity) {
-    activity?.let { act ->
-      AppSecurityManager.applyScreenProtection(act, !AppSecurityManager.isAdminSession)
-    }
-    onDispose {}
-  }
 
   var currentSource by remember { mutableStateOf(initialSource) }
   var selectedSubjectName by remember { mutableStateOf("සියලුම විෂයන්") }
@@ -219,11 +211,17 @@ fun Grade10SecureTermTestPortalScreen(
   // When in full screen, visibleHeaderHeightDp is strictly 0.dp (completely removed white background!)
   val visibleHeaderHeightDp = if (isFullScreen) 0.dp else (headerTotalHeightDp + currentOffsetDp).coerceIn(0.dp, headerTotalHeightDp)
 
-  Box(
-    modifier = Modifier
-      .fillMaxSize()
-      .background(Color.White)
+  PdfScreenSecurityGuard(
+    watermarkIdentifier = "$studentName • ${studentPhone.ifBlank { "Grade 10 Official" }}",
+    showWatermark = false,
+    disableSelection = true,
+    onCloseRequested = onBack
   ) {
+    Box(
+      modifier = Modifier
+        .fillMaxSize()
+        .background(Color.White)
+    ) {
     // =========================================================================
     // 1. WEB VIEW CONTAINER (Fills 100% of screen in fullscreen, or padded by visible slim header)
     // =========================================================================
@@ -243,10 +241,8 @@ fun Grade10SecureTermTestPortalScreen(
             overScrollMode = View.OVER_SCROLL_ALWAYS
             scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
 
-            // Anti-Copy & Secure configuration (Admin Only)
-            isLongClickable = AppSecurityManager.isAdminSession
-            isHapticFeedbackEnabled = AppSecurityManager.isAdminSession
-            setOnLongClickListener { !AppSecurityManager.isAdminSession }
+            // Anti-Copy & Secure configuration (Enforced for ALL users)
+            AppSecurityManager.hardenPdfWebView(this)
 
             settings.apply {
               javaScriptEnabled = true
@@ -314,8 +310,7 @@ fun Grade10SecureTermTestPortalScreen(
 
                 val drmScript = """
                   (function() {
-                    var css = '* { -webkit-user-select: none !important; user-select: none !important; } ' +
-                              'html, body { overflow-y: scroll !important; -webkit-overflow-scrolling: touch !important; height: auto !important; min-height: 100% !important; touch-action: pan-y pan-x !important; }';
+                    var css = 'html, body { overflow-y: scroll !important; -webkit-overflow-scrolling: touch !important; height: auto !important; min-height: 100% !important; touch-action: pan-y pan-x !important; }';
                     var head = document.head || document.getElementsByTagName('head')[0];
                     if (head) {
                       var style = document.createElement('style');
@@ -323,12 +318,10 @@ fun Grade10SecureTermTestPortalScreen(
                       style.appendChild(document.createTextNode(css));
                       head.appendChild(style);
                     }
-                    ['contextmenu', 'copy', 'cut', 'selectstart'].forEach(function(evt) {
-                      document.addEventListener(evt, function(e) { e.preventDefault(); return false; }, true);
-                    });
                   })();
                 """.trimIndent()
                 view?.evaluateJavascript(drmScript, null)
+                view?.evaluateJavascript(AppSecurityManager.getPdfWebViewAntiCaptureJs(), null)
               }
 
               override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -358,14 +351,8 @@ fun Grade10SecureTermTestPortalScreen(
             setDownloadListener { downloadUrl, _, contentDisposition, mimeType, _ ->
               if (downloadUrl.endsWith(".pdf", ignoreCase = true) || downloadUrl.contains(".pdf") || mimeType.equals("application/pdf", ignoreCase = true)) {
                 loadUrl("https://docs.google.com/viewer?embedded=true&url=${URLEncoder.encode(downloadUrl, "UTF-8")}")
-              } else if (AppSecurityManager.isAdminSession) {
-                try {
-                  ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(downloadUrl)))
-                } catch (_: Exception) {
-                  loadUrl(downloadUrl)
-                }
               } else if (contentDisposition.contains("attachment", ignoreCase = true) || downloadUrl.contains("export=download", ignoreCase = true)) {
-                AppSecurityManager.canDownloadOrOpenExternal(ctx)
+                Toast.makeText(ctx, "🔒 PDF භාගත කිරීම (Download) අවහිර කර ඇත!", Toast.LENGTH_SHORT).show()
               } else {
                 Toast.makeText(ctx, "ප්‍රශ්න පත්‍රය යෙදුම තුළම කියවීමට සූදානම් කෙරේ...", Toast.LENGTH_SHORT).show()
                 loadUrl(downloadUrl)
@@ -716,5 +703,6 @@ fun Grade10SecureTermTestPortalScreen(
         }
       }
     }
+  }
   }
 }

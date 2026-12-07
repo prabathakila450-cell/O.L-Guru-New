@@ -221,6 +221,7 @@ import com.example.ui.theme.NeutralDark
 import com.example.ui.theme.NeutralMedium
 import com.example.ui.theme.SurfaceVariantLight
 
+import com.google.firebase.firestore.Exclude
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.PropertyName
 
@@ -244,7 +245,9 @@ data class UserAccount(
   var requestDate: String? = null,
   var requestTimestamp: Long? = null,
   var googleEmail: String? = null,
-  var school: String = ""
+  var school: String = "",
+  @get:Exclude
+  val cloudDocId: String = ""
 )
 
 // Subscription Validity: 6 Months (දින 180 / රු. 1,000)
@@ -257,6 +260,58 @@ fun UserAccount.isApprovalExpired(nowMillis: Long = System.currentTimeMillis()):
   val approvedTime = approvalTimestamp ?: return true
   if (approvedTime <= 0L) return true
   return (nowMillis - approvedTime) >= APPROVAL_VALIDITY_MILLIS
+}
+
+fun UserAccount.isAutoTrackedInstallRecord(): Boolean {
+  if (isApproved) return false
+  if (isAuthorizedAdminUser(usernameOrPhone)) return false
+  val cleanId = id.trim()
+  val cleanPhone = usernameOrPhone.trim()
+  val cleanName = fullName.trim()
+  val cleanSchool = school.trim()
+  return cleanId.startsWith("install_", ignoreCase = true) ||
+    cleanPhone.startsWith("install_", ignoreCase = true) ||
+    paymentStatus.contains("Installed", ignoreCase = true) ||
+    cleanName == "📲 නව ඩවුන්ලෝඩ් කළ පරිශීලකයා" ||
+    cleanSchool == "යෙදුම ඩවුන්ලෝඩ් කළ අය"
+}
+
+fun UserAccount.isPendingApprovalRequest(): Boolean {
+  return !isApproved &&
+    !isAuthorizedAdminUser(usernameOrPhone) &&
+    !isAutoTrackedInstallRecord()
+}
+
+fun deduplicateUsersAndFilterConvertedInstalls(users: List<UserAccount>): List<UserAccount> {
+  val deviceIdsWithRealStudents = users
+    .asSequence()
+    .filter {
+      !isAuthorizedAdminUser(it.usernameOrPhone) &&
+        !it.isAutoTrackedInstallRecord() &&
+        !it.boundDeviceId.isNullOrBlank()
+    }
+    .mapNotNull { it.boundDeviceId?.trim()?.takeIf { dev -> dev.isNotBlank() } }
+    .toSet()
+
+  val result = ArrayList<UserAccount>(users.size)
+  val seenKeys = HashSet<String>()
+  val seenInstallDeviceIds = HashSet<String>()
+
+  for (user in users) {
+    if (user.isAutoTrackedInstallRecord()) {
+      val devId = user.boundDeviceId?.trim().orEmpty()
+      val matchesConvertedRealDevice = (devId.isNotBlank() && devId in deviceIdsWithRealStudents) ||
+        deviceIdsWithRealStudents.any { realDev -> user.id.startsWith("install_${realDev}_", ignoreCase = true) }
+      if (matchesConvertedRealDevice) continue
+      if (devId.isNotBlank() && !seenInstallDeviceIds.add(devId)) continue
+    }
+    val normPhone = CloudAuthManager.normalizePhoneKey(user.usernameOrPhone)
+    val dedupKey = if (normPhone.isNotBlank()) "${normPhone}_${user.id}" else user.id
+    if (seenKeys.add(dedupKey)) {
+      result.add(user)
+    }
+  }
+  return result
 }
 
 fun UserAccount.getRemainingApprovalDays(nowMillis: Long = System.currentTimeMillis()): Int {
@@ -501,6 +556,21 @@ fun isAdminSessionActive(context: Context): Boolean {
   return AdminSessionManager.hasValidPersistedSession(context)
 }
 
+// Single editable constant to control the new Direct Download link/button URL
+const val NEW_DIRECT_DOWNLOAD_URL = "https://github.com/prabathakila450-cell/O-L-Guru/releases/download/latest/app-debug.apk"
+
+fun openDirectDownloadUrl(context: Context, url: String = NEW_DIRECT_DOWNLOAD_URL) {
+  val targetUrl = url.trim().ifBlank { NEW_DIRECT_DOWNLOAD_URL }
+  try {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    context.startActivity(intent)
+  } catch (_: Exception) {
+    Toast.makeText(context, "Direct Download සබැඳිය විවෘත කළ නොහැක.", Toast.LENGTH_SHORT).show()
+  }
+}
+
 fun saveGitHubShareUrl(context: Context, url: String) {
   val prefs = context.getSharedPreferences("app_user_auth_store", Context.MODE_PRIVATE)
   prefs.edit().putString("github_apk_share_url", url).apply()
@@ -509,7 +579,7 @@ fun saveGitHubShareUrl(context: Context, url: String) {
 fun getSavedGitHubShareUrl(context: Context): String {
   val prefs = context.getSharedPreferences("app_user_auth_store", Context.MODE_PRIVATE)
   return prefs.getString("github_apk_share_url", null)
-    ?: "https://github.com/prabathakila450-cell/O-L-Guru/releases/download/latest/app-debug.apk"
+    ?: NEW_DIRECT_DOWNLOAD_URL
 }
 
 data class SubjectItem(
@@ -582,17 +652,11 @@ fun openPdfFile(context: Context, pdfUriString: String?) {
     Toast.makeText(context, "පීඩීඑෆ් (PDF) ගොනුවක් අමුණා නොමැත", Toast.LENGTH_SHORT).show()
     return
   }
-  try {
-    val uri = Uri.parse(pdfUriString)
-    val intent = Intent(Intent.ACTION_VIEW).apply {
-      setDataAndType(uri, "application/pdf")
-      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    context.startActivity(Intent.createChooser(intent, "PDF ගොනුව විවෘත කරන්න"))
-  } catch (e: Exception) {
-    Toast.makeText(context, "PDF ගොනුව විවෘත කිරීමට PDF Viewer යෙදුමක් සොයාගත නොහැකි විය: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
-  }
+  Toast.makeText(
+    context,
+    "🔒 ආරක්ෂක නීති අනුව PDF ගොනු බාහිර යෙදුම් තුළ විවෘත කිරීම 100% අවහිර කර ඇත! කරුණාකර යෙදුම තුළ ඇති ආරක්ෂිත PDF කියවනය භාවිත කරන්න.",
+    Toast.LENGTH_LONG
+  ).show()
 }
 
 tailrec fun Context.findActivity(): ComponentActivity? = when (this) {
@@ -1044,7 +1108,8 @@ fun StudentPortalApp() {
     cloudUsers.forEach { cloudUser ->
       val normCloud = CloudAuthManager.normalizePhoneKey(cloudUser.usernameOrPhone)
       val existingIndex = registeredUsers.indexOfFirst {
-        CloudAuthManager.normalizePhoneKey(it.usernameOrPhone) == normCloud
+        (cloudUser.cloudDocId.isNotBlank() && it.cloudDocId == cloudUser.cloudDocId) ||
+          (normCloud.isNotBlank() && CloudAuthManager.normalizePhoneKey(it.usernameOrPhone) == normCloud)
       }
       val isCloudAdmin = isAuthorizedAdminUser(cloudUser.usernameOrPhone)
       if (existingIndex >= 0) {
@@ -1070,7 +1135,8 @@ fun StudentPortalApp() {
           requestDate = cloudUser.requestDate ?: local.requestDate,
           requestTimestamp = cloudUser.requestTimestamp ?: local.requestTimestamp,
           googleEmail = cloudUser.googleEmail ?: local.googleEmail,
-          school = cloudUser.school.ifBlank { local.school }
+          school = cloudUser.school.ifBlank { local.school },
+          cloudDocId = cloudUser.cloudDocId.ifBlank { local.cloudDocId }
         )
         if (updated != local) {
           registeredUsers[existingIndex] = updated
@@ -1095,7 +1161,8 @@ fun StudentPortalApp() {
             boundDate = cloudUser.boundDate,
             slipImageUri = cloudUser.slipImageUri ?: currentLogged.slipImageUri,
             googleEmail = cloudUser.googleEmail ?: currentLogged.googleEmail,
-            school = cloudUser.school.ifBlank { currentLogged.school }
+            school = cloudUser.school.ifBlank { currentLogged.school },
+            cloudDocId = cloudUser.cloudDocId.ifBlank { currentLogged.cloudDocId }
           )
           if (updatedLogged != currentLogged) {
             loggedInUser = updatedLogged
@@ -1113,7 +1180,7 @@ fun StudentPortalApp() {
         registeredUsers.add(cloudUser)
       }
 
-      if (loggedInUser == null && !isAuthorizedAdminUser(cloudUser.usernameOrPhone)) {
+      if (loggedInUser == null && !isAuthorizedAdminUser(cloudUser.usernameOrPhone) && !cloudUser.isAutoTrackedInstallRecord()) {
         val matchesSavedPhone = !savedPhone.isNullOrBlank() &&
           CloudAuthManager.normalizePhoneKey(savedPhone) == normCloud &&
           (cloudUser.boundDeviceId == null || cloudUser.boundDeviceId == currDevId)
@@ -1133,9 +1200,22 @@ fun StudentPortalApp() {
         }
       }
     }
+    val realBoundDeviceIds = registeredUsers
+      .asSequence()
+      .filter { !isAuthorizedAdminUser(it.usernameOrPhone) && !it.isAutoTrackedInstallRecord() && !it.boundDeviceId.isNullOrBlank() }
+      .mapNotNull { it.boundDeviceId?.trim()?.takeIf { dev -> dev.isNotBlank() } }
+      .toSet()
+    if (realBoundDeviceIds.isNotEmpty()) {
+      registeredUsers.removeAll { u ->
+        u.isAutoTrackedInstallRecord() && (
+          (u.boundDeviceId?.trim() in realBoundDeviceIds) ||
+            realBoundDeviceIds.any { dev -> u.id.startsWith("install_${dev}_", ignoreCase = true) }
+        )
+      }
+    }
     if (!AppSecurityManager.isDeviceEmulator()) {
       val boundStudentForDevice = cloudUsers.find {
-        !isAuthorizedAdminUser(it.usernameOrPhone) && it.boundDeviceId == currDevId
+        !isAuthorizedAdminUser(it.usernameOrPhone) && !it.isAutoTrackedInstallRecord() && it.boundDeviceId == currDevId
       }
       if (boundStudentForDevice != null) {
         saveRegisteredDevicePhone(context, boundStudentForDevice.usernameOrPhone)
@@ -1143,6 +1223,7 @@ fun StudentPortalApp() {
         val savedReg = getRegisteredDevicePhone(context)
         if (savedReg != null && registeredUsers.none {
             !isAuthorizedAdminUser(it.usernameOrPhone) &&
+              !it.isAutoTrackedInstallRecord() &&
               CloudAuthManager.normalizePhoneKey(it.usernameOrPhone) == CloudAuthManager.normalizePhoneKey(savedReg)
           }
         ) {
@@ -1177,6 +1258,46 @@ fun StudentPortalApp() {
         mergeCloudUsersSnapshot(cloudUsers)
       }
     }
+  }
+
+  // Track First-Time App Open / Install once per device
+  LaunchedEffect(Unit) {
+    try {
+      val prefs = context.getSharedPreferences("app_install_tracking_prefs", Context.MODE_PRIVATE)
+      val hasLoggedInstall = prefs.getBoolean("has_logged_first_install_v1", false)
+      if (!hasLoggedInstall) {
+        val (currDevId, currDevName) = getDeviceIdentifier(context)
+        val alreadyExists = registeredUsers.any {
+          !isAuthorizedAdminUser(it.usernameOrPhone) && it.boundDeviceId == currDevId
+        }
+        if (!alreadyExists) {
+          val currentNow = System.currentTimeMillis()
+          val nowFmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(currentNow))
+          val installAcc = UserAccount(
+            id = "install_${currDevId}_$currentNow",
+            fullName = "📲 නව ඩවුන්ලෝඩ් කළ පරිශීලකයා",
+            usernameOrPhone = "install_${currDevId.take(10)}_${currentNow.toString().takeLast(4)}",
+            password = "1234",
+            isApproved = false,
+            paymentStatus = "Installed / First Open",
+            requestedGradePackage = "10 සහ 11 ශ්‍රේණි (Grade 10 & 11 O/L)",
+            approvedGrades = emptyList(),
+            boundDeviceId = currDevId,
+            boundDeviceName = currDevName,
+            boundDate = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(currentNow)),
+            requestDate = nowFmt,
+            requestTimestamp = currentNow,
+            school = "යෙදුම ඩවුන්ලෝඩ් කළ අය"
+          )
+          registeredUsers.add(0, installAcc)
+          saveUsersToPreferences(context, registeredUsers.toList())
+          coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            CloudAuthManager.syncUserToCloudVerified(context, installAcc)
+          }
+        }
+        prefs.edit().putBoolean("has_logged_first_install_v1", true).apply()
+      }
+    } catch (_: Throwable) {}
   }
 
   // Ensure logged-in user exists on cloud without overwriting existing cloud approval state,
@@ -1347,10 +1468,11 @@ fun StudentPortalApp() {
     val savedPhone = getSavedLoggedInUserPhone(context)
     var matchingUser: UserAccount? = null
 
-    // 1. Check by saved logged in student phone number (never grant Admin without verified session)
+    // 1. Check by saved logged in student phone number (never grant Admin without verified session, never restore install placeholder)
     if (!savedPhone.isNullOrBlank()) {
       val candidate = registeredUsers.find {
-        it.usernameOrPhone.trim().equals(savedPhone.trim(), ignoreCase = true)
+        it.usernameOrPhone.trim().equals(savedPhone.trim(), ignoreCase = true) &&
+          !it.isAutoTrackedInstallRecord()
       }
       if (isAuthorizedAdminUser(savedPhone) || (candidate != null && isAuthorizedAdminUser(candidate.usernameOrPhone))) {
         saveLoggedInUserPhone(context, null)
@@ -1359,14 +1481,19 @@ fun StudentPortalApp() {
         saveLoggedInUserPhone(context, null)
         matchingUser = null
       } else {
+        if (candidate == null && savedPhone.trim().startsWith("install_", ignoreCase = true)) {
+          saveLoggedInUserPhone(context, null)
+        }
         matchingUser = candidate
       }
     }
 
-    // 2. Check by bound device identifier on physical phones (Students only)
+    // 2. Check by bound device identifier on physical phones (Real student accounts only, never install placeholders)
     if (matchingUser == null && !AppSecurityManager.isDeviceEmulator()) {
       matchingUser = registeredUsers.find {
-        !isAuthorizedAdminUser(it.usernameOrPhone) && it.boundDeviceId == currDevId
+        !isAuthorizedAdminUser(it.usernameOrPhone) &&
+          !it.isAutoTrackedInstallRecord() &&
+          it.boundDeviceId == currDevId
       }
     }
 
@@ -1494,11 +1621,12 @@ fun StudentPortalApp() {
   var currentClockMillis by remember { mutableStateOf(System.currentTimeMillis()) }
   val savedRegPhoneForLock = getRegisteredDevicePhone(context)
   val isApprovalExpiredForLoggedInUser = remember(loggedInUser, registeredUsers.toList(), currentClockMillis, savedRegPhoneForLock) {
-    val candidate = loggedInUser ?: registeredUsers.find {
-      !isAuthorizedAdminUser(it.usernameOrPhone) && (
-        (!AppSecurityManager.isDeviceEmulator() && it.boundDeviceId == currDeviceHwId) ||
-        (!savedRegPhoneForLock.isNullOrBlank() && CloudAuthManager.normalizePhoneKey(it.usernameOrPhone) == CloudAuthManager.normalizePhoneKey(savedRegPhoneForLock))
-      )
+    val candidate = loggedInUser?.takeIf { !it.isAutoTrackedInstallRecord() } ?: registeredUsers.find {
+      !isAuthorizedAdminUser(it.usernameOrPhone) &&
+        !it.isAutoTrackedInstallRecord() && (
+          (!AppSecurityManager.isDeviceEmulator() && it.boundDeviceId == currDeviceHwId) ||
+          (!savedRegPhoneForLock.isNullOrBlank() && CloudAuthManager.normalizePhoneKey(it.usernameOrPhone) == CloudAuthManager.normalizePhoneKey(savedRegPhoneForLock))
+        )
     }
     candidate != null && candidate.isApproved && candidate.isApprovalExpired(currentClockMillis) && !isAuthorizedAdminUser(candidate.usernameOrPhone)
   }
@@ -1514,10 +1642,9 @@ fun StudentPortalApp() {
   }
   val hasPendingRequestForDevice = !isAdminAuthenticated && !isApprovedUser && !isApprovalExpiredForLoggedInUser && (
     hasCloudPendingLock ||
-    (loggedInUser != null && !loggedInUser!!.isApproved && !isAuthorizedAdminUser(loggedInUser!!.usernameOrPhone)) ||
+    (loggedInUser != null && loggedInUser!!.isPendingApprovalRequest()) ||
     registeredUsers.any {
-      !isAuthorizedAdminUser(it.usernameOrPhone) &&
-      !it.isApproved &&
+      it.isPendingApprovalRequest() &&
       ((!AppSecurityManager.isDeviceEmulator() && it.boundDeviceId == currDeviceHwId) ||
         (!savedRegPhoneForLock.isNullOrBlank() && CloudAuthManager.normalizePhoneKey(it.usernameOrPhone) == CloudAuthManager.normalizePhoneKey(savedRegPhoneForLock)))
     }
@@ -1640,6 +1767,7 @@ fun StudentPortalApp() {
   var showIframePdfModal by remember { mutableStateOf(false) }
   var iframeModalPdfTitle by remember { mutableStateOf("") }
   var iframeModalPdfUrl by remember { mutableStateOf("") }
+  var iframeModalPdfCacheRequest by remember { mutableStateOf<SubjectPdfCacheRequest?>(null) }
 
   // DRM & Security Alert State (Anti-Copy, Anti-Download, Screenshot & Screen Record Alert without blacking screen)
   var showDrmWarningDialog by remember { mutableStateOf(false) }
@@ -1663,6 +1791,7 @@ fun StudentPortalApp() {
       activeDetailTitle = null
       selectedItemPdfUri = null
       showIframePdfModal = false
+      iframeModalPdfCacheRequest = null
       showPasswordDialog = false
       activeQuizSet = null
       showFlashcardsDialog = false
@@ -1697,6 +1826,7 @@ fun StudentPortalApp() {
       iframeModalPdfTitle = "$title (පිටුව $page)"
       val targetUrl = if (pdfUrl.contains("#page=")) pdfUrl else "$pdfUrl#page=$page"
       iframeModalPdfUrl = targetUrl
+      iframeModalPdfCacheRequest = null
       showIframePdfModal = true
     }
   }
@@ -1706,7 +1836,8 @@ fun StudentPortalApp() {
     pdfUri: String?,
     isPasswordProtected: Boolean = false,
     requiredPassword: String? = "1234",
-    targetGrade: String = selectedGrade
+    targetGrade: String = selectedGrade,
+    subjectPdfRequest: SubjectPdfCacheRequest? = null
   ) {
     // 1. 100% Free for first 24 hours from install (unless pending or expired), then strictly requires admin approval
     val hasAccess = isApprovedUser || isFeatureTrialActive
@@ -1749,6 +1880,9 @@ fun StudentPortalApp() {
       }
       iframeModalPdfTitle = title
       iframeModalPdfUrl = pdfUri
+      iframeModalPdfCacheRequest = subjectPdfRequest?.takeIf {
+        Grade10And11SubjectPdfCache.isEligibleForSubjectPdfCache(it)
+      }
       showIframePdfModal = true
     } else {
       Toast.makeText(context, "පීඩීඑෆ් (PDF) ගොනුවක් අමුණා නොමැත", Toast.LENGTH_SHORT).show()
@@ -1989,6 +2123,7 @@ fun StudentPortalApp() {
       }
       showIframePdfModal -> {
         showIframePdfModal = false
+        iframeModalPdfCacheRequest = null
       }
       showPasswordDialog -> {
         showPasswordDialog = false
@@ -2090,9 +2225,8 @@ fun StudentPortalApp() {
             "TIMED_PAST_PAPER_SIMULATOR",
             "LIVE_DAILY_QUIZ"
           ) || isHubFullScreen
-          val pendingStudentsForTopBanner = registeredUsers.filter {
-            !it.isApproved && !isAuthorizedAdminUser(it.usernameOrPhone)
-          }
+          val pendingStudentsForTopBanner = deduplicateUsersAndFilterConvertedInstalls(registeredUsers)
+            .filter { it.isPendingApprovalRequest() }
           val showAdminPendingTopBanner = isAdminAuthenticated && pendingStudentsForTopBanner.isNotEmpty()
           if (showAdminPendingTopBanner) {
             Column(
@@ -2276,6 +2410,7 @@ fun StudentPortalApp() {
             } else {
               iframeModalPdfTitle = title
               iframeModalPdfUrl = formatToGoogleDriveEmbedUrl(url)
+              iframeModalPdfCacheRequest = null
               showIframePdfModal = true
             }
           }
@@ -2364,6 +2499,7 @@ fun StudentPortalApp() {
             } else {
               iframeModalPdfTitle = title
               iframeModalPdfUrl = formatToGoogleDriveEmbedUrl(url)
+              iframeModalPdfCacheRequest = null
               showIframePdfModal = true
             }
           },
@@ -2400,6 +2536,7 @@ fun StudentPortalApp() {
             } else {
               iframeModalPdfTitle = title
               iframeModalPdfUrl = formatToGoogleDriveEmbedUrl(url)
+              iframeModalPdfCacheRequest = null
               showIframePdfModal = true
             }
           },
@@ -2428,6 +2565,7 @@ fun StudentPortalApp() {
             } else {
               iframeModalPdfTitle = title
               iframeModalPdfUrl = formatToGoogleDriveEmbedUrl(url)
+              iframeModalPdfCacheRequest = null
               showIframePdfModal = true
             }
           },
@@ -2514,6 +2652,7 @@ fun StudentPortalApp() {
           onOpenPdfDriveViewer = { pdfUrl, title ->
             iframeModalPdfTitle = title
             iframeModalPdfUrl = pdfUrl
+            iframeModalPdfCacheRequest = null
             showIframePdfModal = true
           }
         )
@@ -2527,6 +2666,7 @@ fun StudentPortalApp() {
           onOpenPdfDriveViewer = { pdfUrl, title ->
             iframeModalPdfTitle = title
             iframeModalPdfUrl = pdfUrl
+            iframeModalPdfCacheRequest = null
             showIframePdfModal = true
           }
         )
@@ -2540,6 +2680,7 @@ fun StudentPortalApp() {
           onOpenPdfModal = { pdfUrl, title ->
             iframeModalPdfTitle = title
             iframeModalPdfUrl = pdfUrl
+            iframeModalPdfCacheRequest = null
             showIframePdfModal = true
           },
           onOpenScience500AutoCheck = {
@@ -2557,6 +2698,7 @@ fun StudentPortalApp() {
           onOpenPdfDriveViewer = { pdfUrl, title ->
             iframeModalPdfTitle = title
             iframeModalPdfUrl = pdfUrl
+            iframeModalPdfCacheRequest = null
             showIframePdfModal = true
           }
         )
@@ -2578,6 +2720,7 @@ fun StudentPortalApp() {
           onOpenPdfModal = { pdfUrl, title ->
             iframeModalPdfTitle = title
             iframeModalPdfUrl = pdfUrl
+            iframeModalPdfCacheRequest = null
             showIframePdfModal = true
           },
           onOpenQuizMaster = {
@@ -2604,6 +2747,7 @@ fun StudentPortalApp() {
           onOpenPdfModal = { pdfUrl, title ->
             iframeModalPdfTitle = title
             iframeModalPdfUrl = pdfUrl
+            iframeModalPdfCacheRequest = null
             showIframePdfModal = true
           }
         )
@@ -2622,6 +2766,7 @@ fun StudentPortalApp() {
           onOpenPdfModal = { url, title ->
             iframeModalPdfTitle = title
             iframeModalPdfUrl = url
+            iframeModalPdfCacheRequest = null
             showIframePdfModal = true
           }
         )
@@ -2634,6 +2779,7 @@ fun StudentPortalApp() {
           onOpenPdfModal = { url, title ->
             iframeModalPdfTitle = title
             iframeModalPdfUrl = url
+            iframeModalPdfCacheRequest = null
             showIframePdfModal = true
           },
           onBack = {
@@ -2652,6 +2798,7 @@ fun StudentPortalApp() {
           onOpenPdfModal = { url, title ->
             iframeModalPdfTitle = title
             iframeModalPdfUrl = url
+            iframeModalPdfCacheRequest = null
             showIframePdfModal = true
           },
           onBack = {
@@ -2778,10 +2925,12 @@ fun StudentPortalApp() {
           if (isAdminAuthenticated) {
             if (isAdminBarUnlocked) {
               var isRefreshingAdminBarCloud by remember { mutableStateOf(false) }
+              val cleanUsersForBanner = deduplicateUsersAndFilterConvertedInstalls(registeredUsers)
               AdminControlBannerBar(
-                pendingCount = registeredUsers.count { !it.isApproved && !isAuthorizedAdminUser(it.usernameOrPhone) },
-                approvedCount = registeredUsers.count { it.isApproved && !it.isApprovalExpired(currentClockMillis) && !isAuthorizedAdminUser(it.usernameOrPhone) },
-                expiredCount = registeredUsers.count { it.isApprovalExpired(currentClockMillis) && !isAuthorizedAdminUser(it.usernameOrPhone) },
+                installedCount = cleanUsersForBanner.count { it.isAutoTrackedInstallRecord() },
+                pendingCount = cleanUsersForBanner.count { it.isPendingApprovalRequest() },
+                approvedCount = cleanUsersForBanner.count { it.isApproved && !it.isApprovalExpired(currentClockMillis) && !isAuthorizedAdminUser(it.usernameOrPhone) },
+                expiredCount = cleanUsersForBanner.count { it.isApprovalExpired(currentClockMillis) && !isAuthorizedAdminUser(it.usernameOrPhone) },
                 onOpenDashboard = { filter ->
                   adminDashboardInitialFilter = filter
                   showAdminDashboardMasterDialog = true
@@ -2820,7 +2969,8 @@ fun StudentPortalApp() {
                         isRefreshingAdminBarCloud = false
                         res.onSuccess { cloudUsers ->
                           mergeCloudUsersSnapshot(cloudUsers)
-                          val pNow = registeredUsers.count { !it.isApproved && !isAuthorizedAdminUser(it.usernameOrPhone) }
+                          val pNow = deduplicateUsersAndFilterConvertedInstalls(registeredUsers)
+                            .count { it.isPendingApprovalRequest() }
                           Toast.makeText(context, "☁️ 100% නිවැරදිව Cloud යාවත්කාලීන විය! අනුමැතියට: $pNow", Toast.LENGTH_SHORT).show()
                         }.onFailure { err ->
                           Toast.makeText(context, "⚠️ Cloud Sync අසාර්ථකයි: ${err.localizedMessage ?: "අන්තර්ජාලය පරීක්ෂා කරන්න"}", Toast.LENGTH_LONG).show()
@@ -3158,7 +3308,24 @@ fun StudentPortalApp() {
               papersList = currentPapers,
               videosList = currentVideos,
               onPdfClick = { title, pdfUri, isPasswordProtected, password ->
-                handlePdfAccess(title, pdfUri, isPasswordProtected, password)
+                handlePdfAccess(title, pdfUri, isPasswordProtected, password, subjectPdfRequest = null)
+              },
+              onCachedSubjectPdfClick = { title, pdfUri, isPasswordProtected, password ->
+                val activeSubjectName = selectedSubjectItem?.nameSinhala.orEmpty()
+                val cacheRequest = Grade10And11SubjectPdfCache.createSubjectPdfRequest(
+                  grade = selectedGrade,
+                  subject = activeSubjectName,
+                  pdfUri = pdfUri,
+                  isSubjectPdfViewer = (effectiveScreen == "CONTENT" && selectedSubjectItem != null)
+                )
+                handlePdfAccess(
+                  title = title,
+                  pdfUri = pdfUri,
+                  isPasswordProtected = isPasswordProtected,
+                  requiredPassword = password,
+                  targetGrade = selectedGrade,
+                  subjectPdfRequest = cacheRequest
+                )
               },
               onDeleteNote = { note ->
                 currentNotes.remove(note)
@@ -3713,6 +3880,7 @@ fun StudentPortalApp() {
                   if (selectedItemPdfUri != null) {
                     iframeModalPdfTitle = activeDetailTitle ?: "PDF ලේඛනය"
                     iframeModalPdfUrl = selectedItemPdfUri ?: ""
+                    iframeModalPdfCacheRequest = null
                     showIframePdfModal = true
                     activeDetailTitle = null
                     selectedItemPdfUri = null
@@ -4167,6 +4335,7 @@ fun StudentPortalApp() {
                   showPasswordError = false
                   iframeModalPdfTitle = pendingProtectedPdfTitle
                   iframeModalPdfUrl = pendingProtectedPdfUrl
+                  iframeModalPdfCacheRequest = null
                   showIframePdfModal = true
                   Toast.makeText(context, "🔒 මුරපදය නිවැරදියි! PDF ගොනුව විවෘත වේ...", Toast.LENGTH_SHORT).show()
                 } else {
@@ -4199,14 +4368,42 @@ fun StudentPortalApp() {
       // Full-Screen Clean PDF Viewer (DRM Protected with Eye-Care & Night Study Mode)
       if (showIframePdfModal) {
         var isFullScreenReadingMode by remember { mutableStateOf(false) }
+        val activeCacheRequest = iframeModalPdfCacheRequest?.takeIf {
+          Grade10And11SubjectPdfCache.isEligibleForSubjectPdfCache(it)
+        }
+        var cacheRetryToken by remember(iframeModalPdfUrl, activeCacheRequest) { mutableStateOf(0) }
+        var cachedPdfResolution by remember(iframeModalPdfUrl, activeCacheRequest) {
+          mutableStateOf<PdfCacheResolutionResult?>(null)
+        }
+
+        LaunchedEffect(iframeModalPdfUrl, activeCacheRequest, cacheRetryToken) {
+          if (activeCacheRequest != null) {
+            cachedPdfResolution = null
+            cachedPdfResolution = Grade10And11SubjectPdfCache.resolveOrFetchSubjectPdf(context, activeCacheRequest)
+          } else {
+            cachedPdfResolution = null
+          }
+        }
 
         Dialog(
-          onDismissRequest = { showIframePdfModal = false },
+          onDismissRequest = {
+            showIframePdfModal = false
+            iframeModalPdfCacheRequest = null
+          },
           properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            securePolicy = AppSecurityManager.getSecureFlagPolicy()
+            securePolicy = AppSecurityManager.getPdfSecureFlagPolicy()
           )
         ) {
+          PdfScreenSecurityGuard(
+            watermarkIdentifier = loggedInUser?.let { "${it.fullName} • ${it.usernameOrPhone}" } ?: "O/L ශිෂ්‍ය ආරක්ෂිත කියවීම් මාදිලිය",
+            showWatermark = true,
+            disableSelection = true,
+            onCloseRequested = {
+              showIframePdfModal = false
+              iframeModalPdfCacheRequest = null
+            }
+          ) {
           Surface(
             modifier = Modifier.fillMaxSize(),
             color = when (activeEyeCareMode) {
@@ -4238,7 +4435,10 @@ fun StudentPortalApp() {
                   ) {
                     // Back button
                     IconButton(
-                      onClick = { showIframePdfModal = false },
+                      onClick = {
+                        showIframePdfModal = false
+                        iframeModalPdfCacheRequest = null
+                      },
                       modifier = Modifier.size(26.dp)
                     ) {
                       Icon(
@@ -4427,6 +4627,7 @@ fun StudentPortalApp() {
                           Surface(
                             onClick = {
                               showIframePdfModal = false
+                              iframeModalPdfCacheRequest = null
                               sanduTheoryGlobalInitialPage = 1
                               showSanduTheoryFullReaderGlobal = true
                             },
@@ -4449,7 +4650,10 @@ fun StudentPortalApp() {
 
                     // Close Button
                     IconButton(
-                      onClick = { showIframePdfModal = false },
+                      onClick = {
+                        showIframePdfModal = false
+                        iframeModalPdfCacheRequest = null
+                      },
                       modifier = Modifier.size(26.dp)
                     ) {
                       Icon(
@@ -4477,12 +4681,48 @@ fun StudentPortalApp() {
                     }
                   )
               ) {
+                val resolvedOfflineState = cachedPdfResolution
+                val shouldShowWebViewFallback = activeCacheRequest == null ||
+                  resolvedOfflineState is PdfCacheResolutionResult.NonPdfFallback ||
+                  resolvedOfflineState is PdfCacheResolutionResult.NotEligible
+
+                if (activeCacheRequest != null && !shouldShowWebViewFallback) {
+                  when (resolvedOfflineState) {
+                    null -> {
+                      Grade10And11OfflinePdfLoadingView(
+                        grade = activeCacheRequest.grade,
+                        subject = activeCacheRequest.subject
+                      )
+                    }
+                    is PdfCacheResolutionResult.CachedHit -> {
+                      Grade10And11OfflinePdfView(
+                        pdfFile = resolvedOfflineState.file,
+                        fromCache = true,
+                        eyeCareMode = activeEyeCareMode,
+                        zoomScale = activeFontScale
+                      )
+                    }
+                    is PdfCacheResolutionResult.FetchedAndCached -> {
+                      Grade10And11OfflinePdfView(
+                        pdfFile = resolvedOfflineState.file,
+                        fromCache = false,
+                        eyeCareMode = activeEyeCareMode,
+                        zoomScale = activeFontScale
+                      )
+                    }
+                    is PdfCacheResolutionResult.OfflineOrFetchError -> {
+                      Grade10And11OfflinePdfErrorView(
+                        message = "අන්තර්ජාල සම්බන්ධතාවය නොමැත හෝ PDF ගොනුව බාගැනීම අසාර්ථක විය. Offline කියවීමට එක් වරක් Online විවෘත කරන්න.\n(${resolvedOfflineState.message})",
+                        onRetry = { cacheRetryToken++ }
+                      )
+                    }
+                    else -> Unit
+                  }
+                } else {
                 AndroidView(
                   factory = { ctx ->
                     WebView(ctx).apply {
-                      isLongClickable = AppSecurityManager.isAdminSession
-                      isHapticFeedbackEnabled = AppSecurityManager.isAdminSession
-                      setOnLongClickListener { !AppSecurityManager.isAdminSession }
+                      AppSecurityManager.hardenPdfWebView(this)
 
                       // Enable unrestricted vertical and horizontal scrolling
                       isVerticalScrollBarEnabled = true
@@ -4493,14 +4733,12 @@ fun StudentPortalApp() {
                       webViewClient = object : WebViewClient() {
                         override fun onPageFinished(view: WebView?, url: String?) {
                           super.onPageFinished(view, url)
-                          // Inject CSS & JavaScript to disable text selection, copy, cut, contextmenu, hide Google Drive buttons, enable smooth scrolling, and apply Eye-Care Night/Sepia filters
-                          val antiCopyJs = if (!AppSecurityManager.isAdminSession) {
+                          // Inject strict CSS & JavaScript to disable text selection, copy, cut, print, contextmenu, hide Google Drive buttons, enable smooth scrolling, and apply Eye-Care filters
+                          val antiCopyJs = AppSecurityManager.getPdfWebViewAntiCaptureJs() + "\n" +
                             """
                               (function() {
-                                var css = '* { -webkit-user-select: none !important; -moz-user-select: none !important; -ms-user-select: none !important; user-select: none !important; -webkit-touch-callout: none !important; } ' +
-                                          'html, body { overflow-y: scroll !important; -webkit-overflow-scrolling: touch !important; height: auto !important; min-height: 100% !important; margin: 0 !important; padding: 0 !important; touch-action: pan-y pan-x !important; } ' +
-                                          '.drive-viewer-embed, .drive-viewer-toolstrip, div[role="document"], .ndfHFb-c4YZDc, div[role="main"], iframe, embed { overflow-y: auto !important; -webkit-overflow-scrolling: touch !important; touch-action: pan-y pan-x !important; } ' +
-                                          'div[aria-label="Download"], div[aria-label="Print"], div[aria-label="Pop-out"], .ndfHFb-c4YZDc-Wrql6b, button[title="Download"], button[title="Print"], .drive-viewer-toolstrip { display: none !important; pointer-events: none !important; }';
+                                var css = 'html, body { overflow-y: scroll !important; -webkit-overflow-scrolling: touch !important; height: auto !important; min-height: 100% !important; margin: 0 !important; padding: 0 !important; touch-action: pan-y pan-x !important; } ' +
+                                          '.drive-viewer-embed, div[role="document"], .ndfHFb-c4YZDc, div[role="main"], iframe, embed { overflow-y: auto !important; -webkit-overflow-scrolling: touch !important; touch-action: pan-y pan-x !important; }';
                                 var head = document.head || document.getElementsByTagName('head')[0];
                                 if (head) {
                                   var style = document.createElement('style');
@@ -4517,15 +4755,8 @@ fun StudentPortalApp() {
                                 meta.setAttribute('content', 'width=device-width, initial-scale=1.0, minimum-scale=0.5, maximum-scale=8.0, user-scalable=yes');
                                 document.documentElement.style.touchAction = 'pan-y pan-x';
                                 document.body.style.touchAction = 'pan-y pan-x';
-
-                                document.addEventListener('contextmenu', function(e) { e.preventDefault(); e.stopPropagation(); return false; }, true);
-                                document.addEventListener('copy', function(e) { e.preventDefault(); e.stopPropagation(); return false; }, true);
-                                document.addEventListener('cut', function(e) { e.preventDefault(); e.stopPropagation(); return false; }, true);
-                                document.addEventListener('selectstart', function(e) { e.preventDefault(); e.stopPropagation(); return false; }, true);
-                                document.addEventListener('dragstart', function(e) { e.preventDefault(); e.stopPropagation(); return false; }, true);
                               })();
                             """.trimIndent()
-                          } else ""
                           val drmAndEyeCareJs = antiCopyJs + "\n" + getEyeCareWebViewJs(activeEyeCareMode, activeFontScale)
 
                           view?.evaluateJavascript(drmAndEyeCareJs, null)
@@ -4533,13 +4764,13 @@ fun StudentPortalApp() {
 
                         override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
                           val destination = request?.url?.toString() ?: ""
-                          if (!AppSecurityManager.isAdminSession && (
+                          if (
                               destination.contains("export=download", ignoreCase = true) ||
                               destination.contains("uc?export=download", ignoreCase = true) ||
-                              destination.contains("&download=", ignoreCase = true)
-                            )
+                              destination.contains("&download=", ignoreCase = true) ||
+                              destination.contains("print=", ignoreCase = true)
                           ) {
-                            Toast.makeText(ctx, "🔒 ආරක්ෂක නීති අනුව PDF භාගත කිරීම (Download) අවහිර කර ඇත!", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(ctx, "🔒 ආරක්ෂක නීති අනුව PDF භාගත කිරීම (Download / Print) 100% අවහිර කර ඇත!", Toast.LENGTH_SHORT).show()
                             return true
                           }
                           if (destination.contains("drive.google.com/start") || destination.contains("google.com/drive/start")) {
@@ -4558,13 +4789,8 @@ fun StudentPortalApp() {
                           Log.w("MainActivity", "WebView SSL handshake blocked safely: ${error?.primaryError}")
                         }
                       }
-                      setDownloadListener { downloadUrl, _, _, _, _ ->
-                        if (AppSecurityManager.canDownloadOrOpenExternal(ctx)) {
-                          try {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl))
-                            ctx.startActivity(intent)
-                          } catch (_: Exception) {}
-                        }
+                      setDownloadListener { _, _, _, _, _ ->
+                        Toast.makeText(ctx, "🔒 ආරක්ෂක නීති අනුව PDF භාගත කිරීම 100% අවහිර කර ඇත!", Toast.LENGTH_SHORT).show()
                       }
                       settings.javaScriptEnabled = true
                       settings.domStorageEnabled = true
@@ -4592,6 +4818,7 @@ fun StudentPortalApp() {
                   },
                   modifier = Modifier.fillMaxSize()
                 )
+                }
 
                 // Floating Fullscreen Exit Button when in fullscreen mode
                 if (isFullScreenReadingMode) {
@@ -4650,13 +4877,9 @@ fun StudentPortalApp() {
                   }
                 }
 
-                if (!isFullScreenReadingMode && AppSecurityManager.isDynamicWatermarkEnabled(context)) {
-                  SecurityWatermarkOverlay(
-                    identifier = loggedInUser?.let { "${it.fullName} • ${it.usernameOrPhone}" } ?: "O/L ශිෂ්‍ය ආරක්ෂිත කියවීම් මාදිලිය"
-                  )
-                }
               }
             }
+          }
           }
         }
       }
@@ -6204,6 +6427,7 @@ fun SecuritySubscriptionBanner(
  */
 @Composable
 fun AdminControlBannerBar(
+  installedCount: Int = 0,
   pendingCount: Int,
   approvedCount: Int,
   expiredCount: Int,
@@ -6352,8 +6576,39 @@ fun AdminControlBannerBar(
 
       Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
       ) {
+        // Downloaded / First-open users chip (Separate from Pending Approval!)
+        Surface(
+          onClick = { onOpenDashboard("INSTALLED") },
+          shape = RoundedCornerShape(8.dp),
+          color = Color(0xFF0C4A6E),
+          border = BorderStroke(1.dp, Color(0xFF38BDF8)),
+          modifier = Modifier
+            .weight(1f)
+            .testTag("admin_bar_installed_chip")
+        ) {
+          Column(
+            modifier = Modifier.padding(vertical = 6.dp, horizontal = 3.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+          ) {
+            Text(
+              text = "$installedCount",
+              fontSize = 14.sp,
+              fontWeight = FontWeight.Bold,
+              color = Color(0xFF7DD3FC)
+            )
+            Text(
+              text = "📲 ඩවුන්ලෝඩ් කළ අය",
+              fontSize = 8.sp,
+              fontWeight = FontWeight.Medium,
+              color = Color.White,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
+        }
+
         // Pending approvals chip
         Surface(
           onClick = { onOpenDashboard("PENDING") },
@@ -6363,7 +6618,7 @@ fun AdminControlBannerBar(
           modifier = Modifier.weight(1f)
         ) {
           Column(
-            modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
+            modifier = Modifier.padding(vertical = 6.dp, horizontal = 3.dp),
             horizontalAlignment = Alignment.CenterHorizontally
           ) {
             Text(
@@ -6374,10 +6629,11 @@ fun AdminControlBannerBar(
             )
             Text(
               text = "⏳ අනුමැතියට",
-              fontSize = 9.sp,
+              fontSize = 8.5.sp,
               fontWeight = FontWeight.Medium,
               color = Color.White,
-              maxLines = 1
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
             )
           }
         }
@@ -6391,7 +6647,7 @@ fun AdminControlBannerBar(
           modifier = Modifier.weight(1f)
         ) {
           Column(
-            modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
+            modifier = Modifier.padding(vertical = 6.dp, horizontal = 3.dp),
             horizontalAlignment = Alignment.CenterHorizontally
           ) {
             Text(
@@ -6402,10 +6658,11 @@ fun AdminControlBannerBar(
             )
             Text(
               text = "✅ සක්‍රීය (මාස 6)",
-              fontSize = 9.sp,
+              fontSize = 8.5.sp,
               fontWeight = FontWeight.Medium,
               color = Color.White,
-              maxLines = 1
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
             )
           }
         }
@@ -6419,7 +6676,7 @@ fun AdminControlBannerBar(
           modifier = Modifier.weight(1f)
         ) {
           Column(
-            modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
+            modifier = Modifier.padding(vertical = 6.dp, horizontal = 3.dp),
             horizontalAlignment = Alignment.CenterHorizontally
           ) {
             Text(
@@ -6430,10 +6687,11 @@ fun AdminControlBannerBar(
             )
             Text(
               text = "⚠️ මාස 6 අවසන්",
-              fontSize = 9.sp,
+              fontSize = 8.5.sp,
               fontWeight = FontWeight.Bold,
               color = if (expiredCount > 0) Color(0xFFFFD1D9) else Color.White,
-              maxLines = 1
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
             )
           }
         }
@@ -7222,6 +7480,47 @@ fun ExpiredStudentsListDialog(
   var expiredWaitTitle by remember { mutableStateOf("☁️ Cloud වෙත යවමින්...") }
   var expiredWaitMessage by remember { mutableStateOf("") }
   var expiredCloudJob by remember { mutableStateOf<Job?>(null) }
+  var expiredCloudErrorAlert by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+  expiredCloudErrorAlert?.let { (errTitle, errMessage) ->
+    AlertDialog(
+      onDismissRequest = { expiredCloudErrorAlert = null },
+      icon = {
+        Icon(
+          imageVector = Icons.Default.Warning,
+          contentDescription = "Cloud Error",
+          tint = Color(0xFFDC2626),
+          modifier = Modifier.size(28.dp)
+        )
+      },
+      title = {
+        Text(
+          text = errTitle,
+          fontWeight = FontWeight.Bold,
+          fontSize = 15.sp,
+          color = Color(0xFF991B1B)
+        )
+      },
+      text = {
+        Text(
+          text = errMessage,
+          fontSize = 12.sp,
+          color = Color(0xFF334155),
+          lineHeight = 17.sp
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = { expiredCloudErrorAlert = null },
+          colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+          shape = RoundedCornerShape(8.dp)
+        ) {
+          Text("හරි (OK)", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        }
+      },
+      properties = DialogProperties(securePolicy = AppSecurityManager.getSecureFlagPolicy())
+    )
+  }
 
   CloudInternetWaitDialog(
     visible = expiredWaitVisible,
@@ -7577,22 +7876,40 @@ fun ExpiredStudentsListDialog(
                             expiredWaitVisible = true
                             expiredCloudJob = coroutineScope.launch {
                               try {
+                                val targetPath = CloudAuthManager.resolvePrimaryDeleteDocumentPath(student)
                                 val res = CloudAuthManager.awaitProperInternetAndRun(
                                   context = context,
                                   onStatusUpdate = { waiting, msg ->
                                     expiredWaitOffline = waiting
                                     expiredWaitMessage = msg
                                   },
-                                  block = { CloudAuthManager.deleteUserFromCloudVerified(context, student.usernameOrPhone) }
+                                  block = { CloudAuthManager.deleteUserFromCloudVerified(context, student) }
                                 )
                                 expiredWaitVisible = false
                                 res.onSuccess {
-                                  val normKey = CloudAuthManager.normalizePhoneKey(student.usernameOrPhone)
-                                  registeredUsers.removeAll { CloudAuthManager.normalizePhoneKey(it.usernameOrPhone) == normKey }
+                                  registeredUsers.removeAll { CloudAuthManager.matchesDeletedUserRecord(it, student) }
                                   onUsersUpdated()
                                   Toast.makeText(context, "${student.fullName} ගිණුම 100% නිවැරදිව ඉවත් කරන ලදී.", Toast.LENGTH_SHORT).show()
                                 }.onFailure { err ->
-                                  Toast.makeText(context, "⚠️ ඉවත් කිරීම අසාර්ථකයි: ${err.localizedMessage ?: "දෝෂයකි"}", Toast.LENGTH_LONG).show()
+                                  val detailPath = (err as? CloudAuthManager.CloudDeleteFailureException)?.documentPath ?: targetPath
+                                  if (CloudAuthManager.isPermissionDeniedError(err)) {
+                                    expiredCloudErrorAlert =
+                                      "🚫 මකාදැමීමට අවසර නොමැත (PERMISSION_DENIED)" to
+                                        "පරිශීලකයා: ${student.fullName} (${student.usernameOrPhone})\n" +
+                                        "Cloud Path: $detailPath\n\n" +
+                                        "Cloud Firestore ආරක්ෂක නීති (Security Rules) මඟින් DELETE ක්‍රියාව ප්‍රතික්ෂේප කර ඇත (PERMISSION_DENIED: Missing or insufficient permissions).\n\n" +
+                                        "මෙම ගිණුම Cloud දත්ත සමුදායෙන් හෝ ලැයිස්තුවෙන් ඉවත් නොකරන ලදී."
+                                    Toast.makeText(context, "🚫 PERMISSION_DENIED: Cloud මකාදැමීමට අවසර නැත ($detailPath).", Toast.LENGTH_LONG).show()
+                                  } else {
+                                    val errMsg = err.localizedMessage ?: "දෝෂයකි"
+                                    expiredCloudErrorAlert =
+                                      "⚠️ Cloud මකාදැමීම අසාර්ථකයි" to
+                                        "පරිශීලකයා: ${student.fullName} (${student.usernameOrPhone})\n" +
+                                        "Cloud Path: $detailPath\n" +
+                                        "දෝෂය: $errMsg\n\n" +
+                                        "මෙම ගිණුම ලැයිස්තුවෙන් ඉවත් නොකරන ලදී."
+                                    Toast.makeText(context, "⚠️ ඉවත් කිරීම අසාර්ථකයි: $errMsg", Toast.LENGTH_LONG).show()
+                                  }
                                 }
                               } catch (_: CancellationException) {
                                 expiredWaitVisible = false
@@ -10509,12 +10826,13 @@ fun LoginAndApprovalDialog(
   val savedPhone = getSavedLoggedInUserPhone(context)
   val registeredDevicePhonePref = getRegisteredDevicePhone(context)
   val existingDeviceAccount = registeredUsers.find {
-    !isAuthorizedAdminUser(it.usernameOrPhone) && (
-      (!AppSecurityManager.isDeviceEmulator() && it.boundDeviceId == currDevId) ||
-      (!registeredDevicePhonePref.isNullOrBlank() && CloudAuthManager.normalizePhoneKey(it.usernameOrPhone) == CloudAuthManager.normalizePhoneKey(registeredDevicePhonePref))
-    )
+    !isAuthorizedAdminUser(it.usernameOrPhone) &&
+      !it.isAutoTrackedInstallRecord() && (
+        (!AppSecurityManager.isDeviceEmulator() && it.boundDeviceId == currDevId) ||
+        (!registeredDevicePhonePref.isNullOrBlank() && CloudAuthManager.normalizePhoneKey(it.usernameOrPhone) == CloudAuthManager.normalizePhoneKey(registeredDevicePhonePref))
+      )
   }
-  val lockedDevicePhone = existingDeviceAccount?.usernameOrPhone ?: registeredDevicePhonePref
+  val lockedDevicePhone = existingDeviceAccount?.usernameOrPhone ?: registeredDevicePhonePref?.takeIf { !it.trim().startsWith("install_", ignoreCase = true) }
   val expiredUserForDevice = existingDeviceAccount?.takeIf { it.isApproved && it.isApprovalExpired() }
   val isRenewalMode = expiredUserForDevice != null
   val pendingUserForDevice = registeredUsers.find {
@@ -10523,7 +10841,7 @@ fun LoginAndApprovalDialog(
       CloudAuthManager.normalizePhoneKey(it.usernameOrPhone) == CloudAuthManager.normalizePhoneKey(savedPhone)) ||
       (!registeredDevicePhonePref.isNullOrBlank() &&
         CloudAuthManager.normalizePhoneKey(it.usernameOrPhone) == CloudAuthManager.normalizePhoneKey(registeredDevicePhonePref))
-    (matchesDevice || matchesPhone) && !it.isApproved && !isAuthorizedAdminUser(it.usernameOrPhone)
+    (matchesDevice || matchesPhone) && it.isPendingApprovalRequest()
   }
   var adminRevealTapCount by remember { mutableStateOf(0) }
   var isAdminSectionRevealed by remember { mutableStateOf(false) }
@@ -11428,12 +11746,20 @@ fun LoginAndApprovalDialog(
                           if (!AppSecurityManager.isDeviceEmulator()) {
                             val otherAccountOnThisDevice = allCloudUsers.find {
                               !isAuthorizedAdminUser(it.usernameOrPhone) &&
+                                !it.isAutoTrackedInstallRecord() &&
                                 it.boundDeviceId == currDevId &&
                                 CloudAuthManager.normalizePhoneKey(it.usernameOrPhone) != normPhone
                             }
                             if (otherAccountOnThisDevice != null) {
                               return@awaitProperInternetAndRun Result.success(Triple("OTHER_DEVICE_ACCT", otherAccountOnThisDevice, false))
                             }
+                          }
+
+                          val installPlaceholdersForDevice = allCloudUsers.filter {
+                            it.isAutoTrackedInstallRecord() && (
+                              it.boundDeviceId == currDevId ||
+                                it.id.startsWith("install_${currDevId}_", ignoreCase = true)
+                            )
                           }
 
                           val cloudFetchRes = CloudAuthManager.fetchUserFromCloudStrict(context, cleanPhone)
@@ -11469,6 +11795,11 @@ fun LoginAndApprovalDialog(
                               val syncRes = CloudAuthManager.syncUserToCloudVerified(context, activated)
                               if (syncRes.isFailure) return@awaitProperInternetAndRun Result.failure(syncRes.exceptionOrNull()!!)
                             }
+                            installPlaceholdersForDevice.forEach { inst ->
+                              if (CloudAuthManager.normalizePhoneKey(inst.usernameOrPhone) != normPhone) {
+                                CloudAuthManager.deleteUserFromCloud(context, inst)
+                              }
+                            }
                             return@awaitProperInternetAndRun Result.success(Triple("ALREADY_APPROVED", activated, false))
                           }
 
@@ -11491,6 +11822,11 @@ fun LoginAndApprovalDialog(
                             )
                             val syncRes = CloudAuthManager.syncUserToCloudVerified(context, updatedPending)
                             if (syncRes.isFailure) return@awaitProperInternetAndRun Result.failure(syncRes.exceptionOrNull()!!)
+                            installPlaceholdersForDevice.forEach { inst ->
+                              if (CloudAuthManager.normalizePhoneKey(inst.usernameOrPhone) != normPhone) {
+                                CloudAuthManager.deleteUserFromCloud(context, inst)
+                              }
+                            }
                             CloudAuthManager.syncDeviceTrialWithCloud(context, markApprovalRequested = true)
                             return@awaitProperInternetAndRun Result.success(Triple("PENDING_SYNCED", updatedPending, existing.paymentStatus.contains("Renewal", ignoreCase = true)))
                           }
@@ -11524,6 +11860,11 @@ fun LoginAndApprovalDialog(
                           )
                           val syncRes = CloudAuthManager.syncUserToCloudVerified(context, newAcc)
                           if (syncRes.isFailure) return@awaitProperInternetAndRun Result.failure(syncRes.exceptionOrNull()!!)
+                          installPlaceholdersForDevice.forEach { inst ->
+                            if (CloudAuthManager.normalizePhoneKey(inst.usernameOrPhone) != normPhone) {
+                              CloudAuthManager.deleteUserFromCloud(context, inst)
+                            }
+                          }
                           CloudAuthManager.syncDeviceTrialWithCloud(context, markApprovalRequested = true)
                           Result.success(Triple("NEW_OR_RENEWAL_SYNCED", newAcc, isExpiredRenewal))
                         }
@@ -11559,6 +11900,12 @@ fun LoginAndApprovalDialog(
                           }
                           "ALREADY_APPROVED" -> {
                             val activated = userObj!!
+                            registeredUsers.removeAll {
+                              it.isAutoTrackedInstallRecord() && (
+                                it.boundDeviceId == currDevId ||
+                                  it.id.startsWith("install_${currDevId}_", ignoreCase = true)
+                              )
+                            }
                             val idx = registeredUsers.indexOfFirst {
                               CloudAuthManager.normalizePhoneKey(it.usernameOrPhone) == normPhone
                             }
@@ -11571,6 +11918,12 @@ fun LoginAndApprovalDialog(
                           "PENDING_SYNCED" -> {
                             val updatedPending = userObj!!
                             PersistentTrialSecurityManager.markApprovalRequested(context)
+                            registeredUsers.removeAll {
+                              it.isAutoTrackedInstallRecord() && (
+                                it.boundDeviceId == currDevId ||
+                                  it.id.startsWith("install_${currDevId}_", ignoreCase = true)
+                              )
+                            }
                             val idx = registeredUsers.indexOfFirst {
                               CloudAuthManager.normalizePhoneKey(it.usernameOrPhone) == normPhone
                             }
@@ -11593,6 +11946,12 @@ fun LoginAndApprovalDialog(
                           "NEW_OR_RENEWAL_SYNCED" -> {
                             val newAcc = userObj!!
                             PersistentTrialSecurityManager.markApprovalRequested(context)
+                            registeredUsers.removeAll {
+                              it.isAutoTrackedInstallRecord() && (
+                                it.boundDeviceId == currDevId ||
+                                  it.id.startsWith("install_${currDevId}_", ignoreCase = true)
+                              )
+                            }
                             val idx = registeredUsers.indexOfFirst {
                               CloudAuthManager.normalizePhoneKey(it.usernameOrPhone) == normPhone
                             }

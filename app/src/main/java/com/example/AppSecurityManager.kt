@@ -3,13 +3,18 @@ package com.example
 import android.app.Activity
 import android.content.Context
 import android.content.SharedPreferences
+import android.hardware.display.DisplayManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import java.net.NetworkInterface
 import android.os.Build
 import android.os.Debug
+import android.view.Display
+import android.view.Window
 import android.view.WindowManager
+import android.webkit.WebView
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,6 +38,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -40,8 +47,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.io.File
 import java.security.MessageDigest
+import kotlinx.coroutines.delay
 
 /**
  * PRODUCTION-GRADE APPLICATION SECURITY & DRM SUITE
@@ -67,6 +80,9 @@ object AppSecurityManager {
   @Volatile
   var isCleanHomeScreenActive: Boolean = false
 
+  @Volatile
+  var isPdfViewerActive: Boolean = false
+
   private val failedAttemptsMap = mutableMapOf<String, Pair<Int, Long>>() // username -> (attempts, lockUntilTimestamp)
   private const val MAX_FAILED_ATTEMPTS = 5
   private const val LOCKOUT_DURATION_MS = 60_000L // 1 minute lockout
@@ -83,7 +99,6 @@ object AppSecurityManager {
 
     return fingerprint.startsWith("generic")
         || fingerprint.startsWith("unknown")
-        || fingerprint.contains("test-keys")
         || model.contains("google_sdk")
         || model.contains("emulator")
         || model.contains("android sdk built for")
@@ -165,10 +180,12 @@ object AppSecurityManager {
           return@runOnUiThread
         }
         // Non-admin users ALWAYS get FLAG_SECURE everywhere EXCEPT on a clean Home screen
-        // (no sub-screens, modals, sheets, or study dialogs open). Admin retains full freedom.
-        val enforceSecure = if (isAdminSession) isEnabled else !isCleanHomeScreenActive
+        // (no sub-screens, modals, sheets, or study dialogs open).
+        // Whenever ANY PDF viewer/reader is active, FLAG_SECURE is 100% locked ON unconditionally.
+        val enforceSecure = if (isPdfViewerActive) true else if (isAdminSession) isEnabled else !isCleanHomeScreenActive
         if (enforceSecure) {
           activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+          activity.window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         } else {
           activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
@@ -188,7 +205,7 @@ object AppSecurityManager {
   ) {
     isAdminSession = isAdmin
     isCleanHomeScreenActive = allowHomeScreenshotOnly
-    val shouldProtect = if (isAdmin) isScreenProtectionEnabled(activity) else !allowHomeScreenshotOnly
+    val shouldProtect = if (isPdfViewerActive) true else if (isAdmin) isScreenProtectionEnabled(activity) else !allowHomeScreenshotOnly
     applyScreenProtection(activity, shouldProtect)
   }
 
@@ -229,12 +246,130 @@ object AppSecurityManager {
     return true
   }
 
-  fun getSecureFlagPolicy(): androidx.compose.ui.window.SecureFlagPolicy {
-    return if (isAdminSession || isDeviceEmulator()) {
-      androidx.compose.ui.window.SecureFlagPolicy.SecureOff
-    } else {
-      androidx.compose.ui.window.SecureFlagPolicy.SecureOn
+  fun getSecureFlagPolicy(): SecureFlagPolicy {
+    if (isPdfViewerActive) {
+      return getPdfSecureFlagPolicy()
     }
+    return if (isAdminSession || isDeviceEmulator()) {
+      SecureFlagPolicy.SecureOff
+    } else {
+      SecureFlagPolicy.SecureOn
+    }
+  }
+
+  /**
+   * 100% Strict Window Secure Policy dedicated to ALL PDF viewers and PDF page readers.
+   * Enforces FLAG_SECURE unconditionally on every Android device (blocking OS screenshots,
+   * MediaProjection screen recorders, Google Assistant capture, and recent-apps snapshots)
+   * across every PDF page. Only deferred on cloud preview emulators so the preview stream stays visible.
+   */
+  fun getPdfSecureFlagPolicy(isEmulator: Boolean = isDeviceEmulator()): SecureFlagPolicy {
+    return if (isEmulator) {
+      SecureFlagPolicy.SecureOff
+    } else {
+      SecureFlagPolicy.SecureOn
+    }
+  }
+
+  fun lockPdfWindowsSecure(dialogWindow: Window?, activity: Activity?) {
+    if (isDeviceEmulator()) return
+    try {
+      dialogWindow?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+      dialogWindow?.setFlags(
+        WindowManager.LayoutParams.FLAG_SECURE,
+        WindowManager.LayoutParams.FLAG_SECURE
+      )
+    } catch (_: Throwable) {}
+    try {
+      activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+      activity?.window?.setFlags(
+        WindowManager.LayoutParams.FLAG_SECURE,
+        WindowManager.LayoutParams.FLAG_SECURE
+      )
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        activity?.setRecentsScreenshotEnabled(false)
+      }
+    } catch (_: Throwable) {}
+  }
+
+  fun shouldBlockPdfCaptureOnDisplay(
+    displayId: Int,
+    defaultDisplayId: Int,
+    displayState: Int,
+    displayFlags: Int,
+    displayName: String?
+  ): Boolean {
+    if (displayId == defaultDisplayId) return false
+    if (displayState == Display.STATE_OFF) return false
+    if ((displayFlags and Display.FLAG_SECURE) != 0) return false
+    if ((displayFlags and Display.FLAG_PRESENTATION) != 0) return true
+    if ((displayFlags and Display.FLAG_PRIVATE) == 0) return true
+    val lowerName = displayName?.lowercase().orEmpty()
+    return lowerName.contains("record") ||
+      lowerName.contains("mirror") ||
+      lowerName.contains("cast") ||
+      lowerName.contains("scrcpy") ||
+      lowerName.contains("mediaprojection") ||
+      lowerName.contains("virtual")
+  }
+
+  fun hasUnsecureExternalCaptureDisplay(context: Context): Boolean {
+    if (isDeviceEmulator()) return false
+    return try {
+      val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return false
+      dm.displays.any { display ->
+        shouldBlockPdfCaptureOnDisplay(
+          displayId = display.displayId,
+          defaultDisplayId = Display.DEFAULT_DISPLAY,
+          displayState = display.state,
+          displayFlags = display.flags,
+          displayName = display.name
+        )
+      }
+    } catch (_: Throwable) {
+      false
+    }
+  }
+
+  fun getPdfWebViewAntiCaptureJs(): String = """
+    (function() {
+      var css = '* { -webkit-user-select: none !important; -moz-user-select: none !important; -ms-user-select: none !important; user-select: none !important; -webkit-touch-callout: none !important; } ' +
+                '@media print { html, body, * { display: none !important; visibility: hidden !important; opacity: 0 !important; } } ' +
+                'div[aria-label="Download"], div[aria-label="Print"], div[aria-label="Pop-out"], div[aria-label="Share"], a[aria-label="Pop-out"], a[aria-label="Download"], .ndfHFb-c4YZDc-Wrql6b, .ndfHFb-c4YZDc-to915-LgbsSe, button[title="Download"], button[title="Print"], .drive-viewer-toolstrip { display: none !important; pointer-events: none !important; visibility: hidden !important; }';
+      var head = document.head || document.getElementsByTagName('head')[0] || document.documentElement;
+      if (head && !document.getElementById('ol_pdf_drm_style')) {
+        var style = document.createElement('style');
+        style.id = 'ol_pdf_drm_style';
+        style.type = 'text/css';
+        style.appendChild(document.createTextNode(css));
+        head.appendChild(style);
+      }
+      try { window.print = function() { return false; }; } catch (_) {}
+      ['contextmenu', 'copy', 'cut', 'selectstart', 'dragstart', 'beforeprint'].forEach(function(evt) {
+        document.addEventListener(evt, function(e) { e.preventDefault(); e.stopPropagation(); return false; }, true);
+      });
+      document.addEventListener('keydown', function(e) {
+        var k = (e.key || '').toLowerCase();
+        if (k === 'printscreen' || ((e.ctrlKey || e.metaKey) && (k === 'p' || k === 's' || k === 'c' || k === 'u' || k === 'a'))) {
+          e.preventDefault();
+          e.stopPropagation();
+          return false;
+        }
+      }, true);
+    })();
+  """.trimIndent()
+
+  fun hardenPdfWebView(webView: WebView) {
+    webView.isLongClickable = false
+    webView.isHapticFeedbackEnabled = false
+    webView.setOnLongClickListener { true }
+    webView.setOnDragListener { _, _ -> true }
+    try {
+      @Suppress("DEPRECATION")
+      webView.settings.allowFileAccessFromFileURLs = false
+      @Suppress("DEPRECATION")
+      webView.settings.allowUniversalAccessFromFileURLs = false
+    } catch (_: Throwable) {}
   }
 
   /**
@@ -454,6 +589,233 @@ fun ProtectedContentSurface(
 }
 
 /**
+ * MANDATORY 100% PDF SECURITY GUARD WRAPPER
+ * Enforces window-level FLAG_SECURE on both Dialog and Activity windows,
+ * registers Android 14+ ScreenCaptureCallback, Android 15+ WindowManager screen recording callback,
+ * monitors external/virtual/cast displays via DisplayManager, and blacks out all PDF pages
+ * immediately on pause/stop/focus loss/capture attempts.
+ */
+@Composable
+fun PdfScreenSecurityGuard(
+  modifier: Modifier = Modifier,
+  watermarkIdentifier: String = "O/L ශිෂ්‍ය ආරක්ෂිත PDF කියවනය",
+  showWatermark: Boolean = true,
+  disableSelection: Boolean = true,
+  onCloseRequested: (() -> Unit)? = null,
+  content: @Composable BoxScope.() -> Unit
+) {
+  val context = LocalContext.current
+  val localView = LocalView.current
+  val lifecycleOwner = LocalLifecycleOwner.current
+  val windowInfo = LocalWindowInfo.current
+  val activity = remember(context) { context.findActivity() }
+  val dialogWindow = remember(localView) {
+    (localView.parent as? DialogWindowProvider)?.window
+  }
+  val isEmulator = remember { AppSecurityManager.isDeviceEmulator() }
+
+  var isLifecycleVisible by remember { mutableStateOf(true) }
+  var hasWindowEverFocused by remember { mutableStateOf(windowInfo.isWindowFocused) }
+  var focusGuardArmed by remember { mutableStateOf(false) }
+  var isOsScreenRecordingActive by remember { mutableStateOf(false) }
+  var isCaptureAttempted by remember { mutableStateOf(false) }
+  var isExternalCaptureDisplayActive by remember {
+    mutableStateOf(AppSecurityManager.hasUnsecureExternalCaptureDisplay(context))
+  }
+
+  LaunchedEffect(windowInfo.isWindowFocused) {
+    if (windowInfo.isWindowFocused) {
+      hasWindowEverFocused = true
+      focusGuardArmed = true
+    } else if (!focusGuardArmed) {
+      delay(350L)
+      focusGuardArmed = true
+    }
+  }
+
+  LaunchedEffect(isCaptureAttempted) {
+    if (isCaptureAttempted) {
+      delay(3500L)
+      isCaptureAttempted = false
+    }
+  }
+
+  SideEffect {
+    AppSecurityManager.isPdfViewerActive = true
+    AppSecurityManager.lockPdfWindowsSecure(dialogWindow, activity)
+  }
+
+  DisposableEffect(activity, dialogWindow, lifecycleOwner) {
+    AppSecurityManager.isPdfViewerActive = true
+    AppSecurityManager.lockPdfWindowsSecure(dialogWindow, activity)
+
+    val lifecycleObserver = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> isLifecycleVisible = false
+        Lifecycle.Event.ON_RESUME -> {
+          isLifecycleVisible = true
+          AppSecurityManager.lockPdfWindowsSecure(dialogWindow, activity)
+          isExternalCaptureDisplayActive = AppSecurityManager.hasUnsecureExternalCaptureDisplay(context)
+        }
+        else -> Unit
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+
+    val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+    val displayListener = object : DisplayManager.DisplayListener {
+      override fun onDisplayAdded(displayId: Int) {
+        isExternalCaptureDisplayActive = AppSecurityManager.hasUnsecureExternalCaptureDisplay(context)
+      }
+      override fun onDisplayRemoved(displayId: Int) {
+        isExternalCaptureDisplayActive = AppSecurityManager.hasUnsecureExternalCaptureDisplay(context)
+      }
+      override fun onDisplayChanged(displayId: Int) {
+        isExternalCaptureDisplayActive = AppSecurityManager.hasUnsecureExternalCaptureDisplay(context)
+      }
+    }
+    if (!isEmulator) {
+      try {
+        dm?.registerDisplayListener(displayListener, null)
+      } catch (_: Throwable) {}
+    }
+
+    var screenCaptureCallback: Activity.ScreenCaptureCallback? = null
+    if (!isEmulator && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && activity != null) {
+      val cb = Activity.ScreenCaptureCallback {
+        isCaptureAttempted = true
+        Toast.makeText(
+          context,
+          "🔒 ආරක්ෂක නීති අනුව PDF Screenshot / Screen Capture 100% අවහිර කර ඇත!",
+          Toast.LENGTH_LONG
+        ).show()
+      }
+      screenCaptureCallback = cb
+      try {
+        activity.registerScreenCaptureCallback(context.mainExecutor, cb)
+      } catch (_: Throwable) {}
+    }
+
+    var screenRecordingCallback: java.util.function.Consumer<Int>? = null
+    if (!isEmulator && Build.VERSION.SDK_INT >= 35 && activity != null) {
+      val recCb = java.util.function.Consumer<Int> { state ->
+        val recordingVisible = (state == WindowManager.SCREEN_RECORDING_STATE_VISIBLE)
+        isOsScreenRecordingActive = recordingVisible
+        if (recordingVisible) {
+          Toast.makeText(
+            context,
+            "🚫 Screen Recording හඳුනාගත් බැවින් සියලුම PDF පිටු ආරක්ෂිතව අවහිර කර ඇත!",
+            Toast.LENGTH_LONG
+          ).show()
+        }
+      }
+      screenRecordingCallback = recCb
+      try {
+        val initialState = activity.windowManager.addScreenRecordingCallback(context.mainExecutor, recCb)
+        isOsScreenRecordingActive = (initialState == WindowManager.SCREEN_RECORDING_STATE_VISIBLE)
+      } catch (_: Throwable) {}
+    }
+
+    onDispose {
+      lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+      try {
+        dm?.unregisterDisplayListener(displayListener)
+      } catch (_: Throwable) {}
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && activity != null && screenCaptureCallback != null) {
+        try {
+          activity.unregisterScreenCaptureCallback(screenCaptureCallback)
+        } catch (_: Throwable) {}
+      }
+      if (Build.VERSION.SDK_INT >= 35 && activity != null && screenRecordingCallback != null) {
+        try {
+          activity.windowManager.removeScreenRecordingCallback(screenRecordingCallback)
+        } catch (_: Throwable) {}
+      }
+      AppSecurityManager.isPdfViewerActive = false
+      activity?.let { act ->
+        AppSecurityManager.enforceSecurityForUser(
+          activity = act,
+          isAdmin = AppSecurityManager.isAdminSession,
+          allowHomeScreenshotOnly = AppSecurityManager.isCleanHomeScreenActive
+        )
+      }
+    }
+  }
+
+  val isFocusLostBlocked = !isEmulator && focusGuardArmed && (hasWindowEverFocused || !windowInfo.isWindowFocused) && !windowInfo.isWindowFocused
+  val blockReason = when {
+    !isLifecycleVisible -> "යෙදුම පසුබිමට යොමු කළ විට PDF පිටු ස්වයංක්‍රීයව ආරක්ෂා කෙරේ."
+    isOsScreenRecordingActive -> "තිර පටිගත කිරීමක් (Screen Recording) සක්‍රීය බැවින් PDF පිටු 100% අවහිර කර ඇත. කරුණාකර Screen Recorder නවත්වන්න."
+    isExternalCaptureDisplayActive -> "බාහිර තිර හුවමාරුවක් / Cast / Virtual Display පවතින බැවින් PDF පිටු ආරක්ෂිතව වසා දමා ඇත."
+    isCaptureAttempted -> "Screenshot / Screen Capture උත්සාහයක් හඳුනාගත් බැවින් PDF අන්තර්ගතය ආරක්ෂිතව අවහිර කෙරිණි."
+    isFocusLostBlocked -> "තිර අවධානය වෙනත් කවුළුවකට (Overlay / Quick Settings) යොමු වූ බැවින් PDF පිටු ආරක්ෂිතව සඟවා ඇත."
+    else -> null
+  }
+
+  Box(modifier = modifier.fillMaxSize()) {
+    if (blockReason != null) {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .background(Color.Black)
+          .padding(24.dp),
+        contentAlignment = Alignment.Center
+      ) {
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+          Icon(
+            imageVector = Icons.Default.Shield,
+            contentDescription = "PDF Security Shield",
+            tint = Color(0xFFEF4444),
+            modifier = Modifier.size(48.dp)
+          )
+          Text(
+            text = "🔒 100% ආරක්ෂිත PDF කියවීම් පලිහ",
+            color = Color.White,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+          )
+          Text(
+            text = blockReason,
+            color = Color(0xFFCBD5E1),
+            fontSize = 12.sp,
+            lineHeight = 18.sp,
+            textAlign = TextAlign.Center
+          )
+          if (onCloseRequested != null) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Button(
+              onClick = onCloseRequested,
+              colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+              shape = RoundedCornerShape(10.dp)
+            ) {
+              Text("PDF කවුළුව වසන්න", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+          }
+        }
+      }
+    } else {
+      if (disableSelection) {
+        DisableSelection {
+          Box(modifier = Modifier.fillMaxSize()) {
+            content()
+          }
+        }
+      } else {
+        content()
+      }
+
+      if (showWatermark && watermarkIdentifier.isNotBlank()) {
+        SecurityWatermarkOverlay(identifier = watermarkIdentifier)
+      }
+    }
+  }
+}
+
+/**
  * DYNAMIC ANTI-PIRACY WATERMARK OVERLAY
  * Renders faint, translucent user identifier across the content.
  * Prevents camera screen photography from another phone by watermarking the user ID.
@@ -483,7 +845,7 @@ fun SecurityWatermarkOverlay(
         repeat(4) {
           Text(
             text = "$identifier • O/L PROTECTED",
-            color = Color.Black.copy(alpha = 0.045f),
+            color = Color(0xFF64748B).copy(alpha = 0.08f),
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.rotate(-25f)

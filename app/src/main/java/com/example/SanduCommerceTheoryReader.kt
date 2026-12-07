@@ -86,10 +86,15 @@ fun SanduCommerceTheoryReaderDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(
       usePlatformDefaultWidth = false,
-      securePolicy = AppSecurityManager.getSecureFlagPolicy()
+      securePolicy = AppSecurityManager.getPdfSecureFlagPolicy()
     )
   ) {
-    ConditionalDisableSelection(disabled = !AppSecurityManager.isAdminSession) {
+    PdfScreenSecurityGuard(
+      watermarkIdentifier = "Sandu Theory • කොමස් පිටු 76 PDF",
+      showWatermark = true,
+      disableSelection = true,
+      onCloseRequested = onDismiss
+    ) {
       Surface(
         modifier = Modifier.fillMaxSize(),
         color = bgColor
@@ -835,7 +840,7 @@ fun SanduCommerceTheoryReaderDialog(
           Text("වසන්න", fontWeight = FontWeight.Bold)
         }
       },
-      properties = DialogProperties(securePolicy = AppSecurityManager.getSecureFlagPolicy())
+      properties = DialogProperties(securePolicy = AppSecurityManager.getPdfSecureFlagPolicy())
     )
   }
 }

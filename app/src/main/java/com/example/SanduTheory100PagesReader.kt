@@ -93,10 +93,15 @@ fun SanduTheory100PagesReaderDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(
       usePlatformDefaultWidth = false,
-      securePolicy = AppSecurityManager.getSecureFlagPolicy()
+      securePolicy = AppSecurityManager.getPdfSecureFlagPolicy()
     )
   ) {
-    ConditionalDisableSelection(disabled = !AppSecurityManager.isAdminSession) {
+    PdfScreenSecurityGuard(
+      watermarkIdentifier = "Sandu Theory • පිටු 100 PDF",
+      showWatermark = true,
+      disableSelection = true,
+      onCloseRequested = onDismiss
+    ) {
       Surface(
         modifier = Modifier.fillMaxSize(),
         color = bgColor
@@ -581,7 +586,7 @@ fun SanduTheory100PagesReaderDialog(
   if (showJumpDialog) {
     AlertDialog(
       onDismissRequest = { showJumpDialog = false },
-      properties = DialogProperties(securePolicy = AppSecurityManager.getSecureFlagPolicy()),
+      properties = DialogProperties(securePolicy = AppSecurityManager.getPdfSecureFlagPolicy()),
       title = {
         Text("පිටුවකට හෝ ඒකකයකට පනින්න", fontWeight = FontWeight.Bold, fontSize = 15.sp)
       },

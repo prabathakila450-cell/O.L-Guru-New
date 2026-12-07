@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.FilterList
@@ -197,12 +198,62 @@ fun AdminDashboardMasterDialog(
   var cloudWaitTitle by remember { mutableStateOf("☁️ Cloud වෙත යවමින්...") }
   var cloudWaitMessage by remember { mutableStateOf("") }
   var activeCloudJob by remember { mutableStateOf<Job?>(null) }
+  var cloudErrorAlert by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+  cloudErrorAlert?.let { (errTitle, errMessage) ->
+    AlertDialog(
+      onDismissRequest = { cloudErrorAlert = null },
+      icon = {
+        Icon(
+          imageVector = Icons.Default.Warning,
+          contentDescription = "Cloud Error",
+          tint = Color(0xFFDC2626),
+          modifier = Modifier.size(28.dp)
+        )
+      },
+      title = {
+        Text(
+          text = errTitle,
+          fontWeight = FontWeight.Bold,
+          fontSize = 15.sp,
+          color = Color(0xFF991B1B)
+        )
+      },
+      text = {
+        Text(
+          text = errMessage,
+          fontSize = 12.sp,
+          color = Color(0xFF334155),
+          lineHeight = 17.sp
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = { cloudErrorAlert = null },
+          colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+          shape = RoundedCornerShape(8.dp),
+          modifier = Modifier.testTag("admin_cloud_error_ok_button")
+        ) {
+          Text("හරි (OK)", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        }
+      },
+      properties = DialogProperties(securePolicy = AppSecurityManager.getSecureFlagPolicy()),
+      modifier = Modifier.testTag("admin_cloud_error_dialog")
+    )
+  }
 
   fun <T> runVerifiedAdminCloudTask(
     title: String,
     taskBlock: suspend () -> Result<T>,
     onVerifiedSuccess: (T) -> Unit,
     onNonNetworkFailure: (Throwable?) -> Unit = { err ->
+      if (CloudAuthManager.isPermissionDeniedError(err)) {
+        val detailPath = (err as? CloudAuthManager.CloudDeleteFailureException)?.documentPath
+        val pathLine = if (!detailPath.isNullOrBlank()) "\nCloud Path: $detailPath" else ""
+        cloudErrorAlert =
+          "🚫 Cloud අවසර ප්‍රතික්ෂේප විය (PERMISSION_DENIED)" to
+            "Cloud Firestore ආරක්ෂක නීති (Security Rules) මඟින් මෙම ක්‍රියාව ප්‍රතික්ෂේප කර ඇත (PERMISSION_DENIED).$pathLine\n\nවෙනස්කම් සුරැකී නැත."
+      }
       Toast.makeText(
         context,
         "⚠️ Cloud ක්‍රියාවලිය අසාර්ථකයි: ${err?.localizedMessage ?: "දෝෂයකි"}",
@@ -353,7 +404,8 @@ fun AdminDashboardMasterDialog(
                         cloudUsers.forEach { cloudUser ->
                           val normCloud = CloudAuthManager.normalizePhoneKey(cloudUser.usernameOrPhone)
                           val existingIdx = registeredUsers.indexOfFirst {
-                            CloudAuthManager.normalizePhoneKey(it.usernameOrPhone) == normCloud
+                            (cloudUser.cloudDocId.isNotBlank() && it.cloudDocId == cloudUser.cloudDocId) ||
+                              (normCloud.isNotBlank() && CloudAuthManager.normalizePhoneKey(it.usernameOrPhone) == normCloud)
                           }
                           if (existingIdx >= 0) {
                             val local = registeredUsers[existingIdx]
@@ -370,7 +422,8 @@ fun AdminDashboardMasterDialog(
                               boundDate = cloudUser.boundDate,
                               slipImageUri = cloudUser.slipImageUri ?: local.slipImageUri,
                               requestDate = cloudUser.requestDate ?: local.requestDate,
-                              requestTimestamp = cloudUser.requestTimestamp ?: local.requestTimestamp
+                              requestTimestamp = cloudUser.requestTimestamp ?: local.requestTimestamp,
+                              cloudDocId = cloudUser.cloudDocId.ifBlank { local.cloudDocId }
                             )
                           } else {
                             registeredUsers.add(cloudUser)
@@ -437,17 +490,21 @@ fun AdminDashboardMasterDialog(
           // ------------------------------------------------------------------
           // 2. SUMMARY KPI STATS ROW
           // ------------------------------------------------------------------
-          val totalUsers = registeredUsers.size
-          val pendingUsers = registeredUsers.count { !it.isApproved && !isAuthorizedAdminUser(it.usernameOrPhone) }
-          val approvedUsers = registeredUsers.count { it.isApproved && !it.isApprovalExpired() && !isAuthorizedAdminUser(it.usernameOrPhone) }
-          val expiredUsers = registeredUsers.count { it.isApprovalExpired() && !isAuthorizedAdminUser(it.usernameOrPhone) }
+          val cleanDashboardUsers = remember(registeredUsers.toList()) {
+            deduplicateUsersAndFilterConvertedInstalls(registeredUsers)
+          }
+          val totalUsers = cleanDashboardUsers.size
+          val installedUsers = cleanDashboardUsers.count { it.isAutoTrackedInstallRecord() }
+          val pendingUsers = cleanDashboardUsers.count { it.isPendingApprovalRequest() }
+          val approvedUsers = cleanDashboardUsers.count { it.isApproved && !it.isApprovalExpired() && !isAuthorizedAdminUser(it.usernameOrPhone) }
+          val expiredUsers = cleanDashboardUsers.count { it.isApprovalExpired() && !isAuthorizedAdminUser(it.usernameOrPhone) }
 
           Row(
             modifier = Modifier
               .fillMaxWidth()
               .background(Color(0xFFF8FAFC))
               .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
           ) {
             AdminKpiCard(
               title = "මුළු සිසුන්",
@@ -457,6 +514,17 @@ fun AdminDashboardMasterDialog(
               onClick = {
                 selectedTab = 0
                 userFilterStatus = "ALL"
+              },
+              modifier = Modifier.weight(1f)
+            )
+            AdminKpiCard(
+              title = "ඩවුන්ලෝඩ්",
+              count = "$installedUsers",
+              bgColor = Color(0xFFE0F2FE),
+              textColor = Color(0xFF0284C7),
+              onClick = {
+                selectedTab = 0
+                userFilterStatus = "INSTALLED"
               },
               modifier = Modifier.weight(1f)
             )
@@ -472,7 +540,7 @@ fun AdminDashboardMasterDialog(
               modifier = Modifier.weight(1f)
             )
             AdminKpiCard(
-              title = "සක්‍රීය (මාස 6)",
+              title = "සක්‍රීය",
               count = "$approvedUsers",
               bgColor = Color(0xFFECFDF5),
               textColor = Color(0xFF059669),
@@ -483,7 +551,7 @@ fun AdminDashboardMasterDialog(
               modifier = Modifier.weight(1f)
             )
             AdminKpiCard(
-              title = "මාස 6 අවසන්",
+              title = "අවසන්",
               count = "$expiredUsers",
               bgColor = Color(0xFFFFF1F2),
               textColor = Color(0xFFBE123C),
@@ -551,6 +619,47 @@ fun AdminDashboardMasterDialog(
                       title = title,
                       taskBlock = taskBlock,
                       onVerifiedSuccess = { onSuccess() }
+                    )
+                  },
+                  onDeleteUserWithErrorHandling = { targetUser ->
+                    val targetPath = CloudAuthManager.resolvePrimaryDeleteDocumentPath(targetUser)
+                    runVerifiedAdminCloudTask(
+                      title = "🗑️ ගිණුම Cloud වෙතින් මකාදමමින්...",
+                      taskBlock = { CloudAuthManager.deleteUserFromCloudVerified(context, targetUser) },
+                      onVerifiedSuccess = {
+                        registeredUsers.removeAll { CloudAuthManager.matchesDeletedUserRecord(it, targetUser) }
+                        onUsersUpdated()
+                        Toast.makeText(context, "${targetUser.fullName} ගිණුම 100% නිවැරදිව මකා දමන ලදී.", Toast.LENGTH_SHORT).show()
+                      },
+                      onNonNetworkFailure = { err ->
+                        val detailPath = (err as? CloudAuthManager.CloudDeleteFailureException)?.documentPath ?: targetPath
+                        if (CloudAuthManager.isPermissionDeniedError(err)) {
+                          cloudErrorAlert =
+                            "🚫 මකාදැමීමට අවසර නොමැත (PERMISSION_DENIED)" to
+                              "පරිශීලකයා: ${targetUser.fullName} (${targetUser.usernameOrPhone})\n" +
+                              "Cloud Path: $detailPath\n\n" +
+                              "Cloud Firestore ආරක්ෂක නීති (Security Rules) මඟින් DELETE ක්‍රියාව ප්‍රතික්ෂේප කර ඇත (PERMISSION_DENIED: Missing or insufficient permissions).\n\n" +
+                              "මෙම ගිණුම Cloud දත්ත සමුදායෙන් හෝ ලැයිස්තුවෙන් ඉවත් නොකරන ලදී."
+                          Toast.makeText(
+                            context,
+                            "🚫 PERMISSION_DENIED: Cloud මකාදැමීමට අවසර නැත ($detailPath). ගිණුම ඉවත් නොකරන ලදී.",
+                            Toast.LENGTH_LONG
+                          ).show()
+                        } else {
+                          val errMsg = err?.localizedMessage ?: "නොදන්නා දෝෂයකි"
+                          cloudErrorAlert =
+                            "⚠️ Cloud මකාදැමීම අසාර්ථකයි" to
+                              "පරිශීලකයා: ${targetUser.fullName} (${targetUser.usernameOrPhone})\n" +
+                              "Cloud Path: $detailPath\n" +
+                              "දෝෂය: $errMsg\n\n" +
+                              "මෙම ගිණුම ලැයිස්තුවෙන් ඉවත් නොකරන ලදී."
+                          Toast.makeText(
+                            context,
+                            "⚠️ මකාදැමීම අසාර්ථකයි ($errMsg). ගිණුම ඉවත් නොකරන ලදී.",
+                            Toast.LENGTH_LONG
+                          ).show()
+                        }
+                      }
                     )
                   }
                 )
@@ -657,19 +766,24 @@ private fun UserManagementSection(
     title: String,
     taskBlock: suspend () -> Result<Unit>,
     onVerifiedSuccess: () -> Unit
-  ) -> Unit
+  ) -> Unit,
+  onDeleteUserWithErrorHandling: (UserAccount) -> Unit = {}
 ) {
   val context = LocalContext.current
   val isCloudReady = remember { CloudAuthManager.isCloudAvailable(context) }
   var showManualApproveDialog by remember { mutableStateOf(false) }
 
-  val pCount = remember(registeredUsers.toList()) {
-    registeredUsers.count { !it.isApproved && !isAuthorizedAdminUser(it.usernameOrPhone) }
+  val cleanUsers = remember(registeredUsers.toList()) {
+    deduplicateUsersAndFilterConvertedInstalls(registeredUsers)
   }
 
-  // Filtered and Priority-Sorted list (Pending Requests ALWAYS at the very top!)
-  val filteredList = remember(registeredUsers.toList(), searchQuery, filterStatus) {
-    registeredUsers.filter { user ->
+  val pCount = remember(cleanUsers) {
+    cleanUsers.count { it.isPendingApprovalRequest() }
+  }
+
+  // Filtered and Priority-Sorted list (Real Pending Requests ALWAYS at the very top!)
+  val filteredList = remember(cleanUsers, searchQuery, filterStatus) {
+    cleanUsers.filter { user ->
       val matchesSearch = searchQuery.isBlank() ||
         user.fullName.contains(searchQuery, ignoreCase = true) ||
         user.usernameOrPhone.contains(searchQuery, ignoreCase = true) ||
@@ -677,7 +791,8 @@ private fun UserManagementSection(
         user.requestedGradePackage.contains(searchQuery, ignoreCase = true)
 
       val matchesFilter = when (filterStatus) {
-        "PENDING" -> !user.isApproved && !isAuthorizedAdminUser(user.usernameOrPhone)
+        "INSTALLED" -> user.isAutoTrackedInstallRecord()
+        "PENDING" -> user.isPendingApprovalRequest()
         "APPROVED" -> user.isApproved && !user.isApprovalExpired() && !isAuthorizedAdminUser(user.usernameOrPhone)
         "EXPIRED" -> user.isApprovalExpired() && !isAuthorizedAdminUser(user.usernameOrPhone)
         else -> true
@@ -686,12 +801,17 @@ private fun UserManagementSection(
       matchesSearch && matchesFilter
     }.sortedWith(
       compareBy(
-        // Priority 0: Pending approval normal students (ALWAYS at the TOP of screen!)
+        // Priority 0: Real Pending approval students (ALWAYS at the TOP of screen!)
+        // Priority 1: Expired students
+        // Priority 2: Auto-tracked Downloaded / First Open users
+        // Priority 3: Approved active students
+        // Priority 4: Admins placed at bottom of student list
         { user ->
-          if (!user.isApproved && !isAuthorizedAdminUser(user.usernameOrPhone)) 0
+          if (user.isPendingApprovalRequest()) 0
           else if (user.isApprovalExpired() && !isAuthorizedAdminUser(user.usernameOrPhone)) 1
-          else if (user.isApproved && !isAuthorizedAdminUser(user.usernameOrPhone)) 2
-          else 3 // Admins placed at bottom of student list
+          else if (user.isAutoTrackedInstallRecord()) 2
+          else if (user.isApproved && !isAuthorizedAdminUser(user.usernameOrPhone)) 3
+          else 4
         },
         // Priority 1: Within each group, newest request timestamp first
         { user -> -(user.requestTimestamp ?: 0L) }
@@ -776,9 +896,21 @@ private fun UserManagementSection(
         FilterChip(
           selected = filterStatus == "ALL",
           onClick = { onFilterStatusChange("ALL") },
-          label = { Text("සියල්ල (${registeredUsers.size})", fontSize = 10.sp, fontWeight = FontWeight.Bold) },
+          label = { Text("සියල්ල (${cleanUsers.size})", fontSize = 10.sp, fontWeight = FontWeight.Bold) },
           colors = FilterChipDefaults.filterChipColors(
             selectedContainerColor = Color(0xFF1E3A8A),
+            selectedLabelColor = Color.White
+          )
+        )
+        FilterChip(
+          selected = filterStatus == "INSTALLED",
+          onClick = { onFilterStatusChange("INSTALLED") },
+          label = {
+            val instCount = cleanUsers.count { it.isAutoTrackedInstallRecord() }
+            Text("📲 ඩවුන්ලෝඩ් ($instCount)", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+          },
+          colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = Color(0xFF0284C7),
             selectedLabelColor = Color.White
           )
         )
@@ -797,7 +929,7 @@ private fun UserManagementSection(
           selected = filterStatus == "APPROVED",
           onClick = { onFilterStatusChange("APPROVED") },
           label = {
-            val aCount = registeredUsers.count { it.isApproved && !it.isApprovalExpired() && !isAuthorizedAdminUser(it.usernameOrPhone) }
+            val aCount = cleanUsers.count { it.isApproved && !it.isApprovalExpired() && !isAuthorizedAdminUser(it.usernameOrPhone) }
             Text("✅ සක්‍රීය (මාස 6) ($aCount)", fontSize = 10.sp, fontWeight = FontWeight.Bold)
           },
           colors = FilterChipDefaults.filterChipColors(
@@ -809,7 +941,7 @@ private fun UserManagementSection(
           selected = filterStatus == "EXPIRED",
           onClick = { onFilterStatusChange("EXPIRED") },
           label = {
-            val expCount = registeredUsers.count { it.isApprovalExpired() && !isAuthorizedAdminUser(it.usernameOrPhone) }
+            val expCount = cleanUsers.count { it.isApprovalExpired() && !isAuthorizedAdminUser(it.usernameOrPhone) }
             Text("⚠️ මාස 6 අවසන් ($expCount)", fontSize = 10.sp, fontWeight = FontWeight.Bold)
           },
           colors = FilterChipDefaults.filterChipColors(
@@ -1029,15 +1161,7 @@ private fun UserManagementSection(
             }
           },
           onDelete = {
-            onRunVerifiedCloudTask(
-              "🗑️ ගිණුම Cloud වෙතින් මකාදමමින්...",
-              { CloudAuthManager.deleteUserFromCloudVerified(context, user.usernameOrPhone) }
-            ) {
-              val normKey = CloudAuthManager.normalizePhoneKey(user.usernameOrPhone)
-              registeredUsers.removeAll { CloudAuthManager.normalizePhoneKey(it.usernameOrPhone) == normKey }
-              onUsersUpdated()
-              Toast.makeText(context, "${user.fullName} ගිණුම 100% නිවැරදිව මකා දමන ලදී.", Toast.LENGTH_SHORT).show()
-            }
+            onDeleteUserWithErrorHandling(user)
           },
           onPreviewReceipt = { _ ->
             onPreviewUserReceipt(user)
@@ -1207,6 +1331,7 @@ private fun AdminUserItemCard(
 ) {
   val context = LocalContext.current
   val isAdminAccount = isAuthorizedAdminUser(user.usernameOrPhone)
+  val isInstalledOnly = user.isAutoTrackedInstallRecord()
   var showPassword by remember { mutableStateOf(false) }
   var showApproveConfirmDialog by remember { mutableStateOf(false) }
   var showRevokeConfirmDialog by remember { mutableStateOf(false) }
@@ -1214,10 +1339,10 @@ private fun AdminUserItemCard(
 
   Surface(
     shape = RoundedCornerShape(16.dp),
-    color = if (isAdminAccount) Color(0xFFEFF6FF) else if (user.isApproved) Color(0xFFF0FDF4) else Color(0xFFFFFBEB),
+    color = if (isAdminAccount) Color(0xFFEFF6FF) else if (isInstalledOnly) Color(0xFFF0F9FF) else if (user.isApproved) Color(0xFFF0FDF4) else Color(0xFFFFFBEB),
     border = BorderStroke(
       1.dp,
-      if (isAdminAccount) Color(0xFFBFDBFE) else if (user.isApproved) Color(0xFF86EFAC) else Color(0xFFFDE68A)
+      if (isAdminAccount) Color(0xFFBFDBFE) else if (isInstalledOnly) Color(0xFF7DD3FC) else if (user.isApproved) Color(0xFF86EFAC) else Color(0xFFFDE68A)
     ),
     shadowElevation = 2.dp,
     modifier = Modifier.fillMaxWidth()
@@ -1235,12 +1360,12 @@ private fun AdminUserItemCard(
         ) {
           Surface(
             shape = CircleShape,
-            color = if (isAdminAccount) Color(0xFF1E3A8A) else if (user.isApproved) Color(0xFF059669) else Color(0xFFD97706),
+            color = if (isAdminAccount) Color(0xFF1E3A8A) else if (isInstalledOnly) Color(0xFF0284C7) else if (user.isApproved) Color(0xFF059669) else Color(0xFFD97706),
             modifier = Modifier.size(34.dp)
           ) {
             Box(contentAlignment = Alignment.Center) {
               Icon(
-                imageVector = if (isAdminAccount) Icons.Default.AdminPanelSettings else if (user.isApproved) Icons.Default.Verified else Icons.Default.Person,
+                imageVector = if (isAdminAccount) Icons.Default.AdminPanelSettings else if (isInstalledOnly) Icons.Default.PhoneAndroid else if (user.isApproved) Icons.Default.Verified else Icons.Default.Person,
                 contentDescription = "User",
                 tint = Color.White,
                 modifier = Modifier.size(18.dp)
@@ -1265,6 +1390,7 @@ private fun AdminUserItemCard(
                 shape = RoundedCornerShape(4.dp),
                 color = when {
                   isAdminAccount -> Color(0xFFDBEAFE)
+                  isInstalledOnly -> Color(0xFFE0F2FE)
                   isExpired -> Color(0xFFFEE2E2)
                   user.isApproved -> Color(0xFFDCFCE7)
                   else -> Color(0xFFFEF3C7)
@@ -1273,6 +1399,7 @@ private fun AdminUserItemCard(
                 Text(
                   text = when {
                     isAdminAccount -> "👑 ඇඩ්මින්"
+                    isInstalledOnly -> "📲 ඩවුන්ලෝඩ් කළ අය"
                     isExpired -> "⚠️ මාස 6 අවසන් (රු. 1000)"
                     user.isApproved -> "✅ අනුමතයි (${remainingDays}d)"
                     else -> "⏳ අනුමැතියට"
@@ -1281,6 +1408,7 @@ private fun AdminUserItemCard(
                   fontWeight = FontWeight.Bold,
                   color = when {
                     isAdminAccount -> Color(0xFF1D4ED8)
+                    isInstalledOnly -> Color(0xFF0369A1)
                     isExpired -> Color(0xFFB91C1C)
                     user.isApproved -> Color(0xFF15803D)
                     else -> Color(0xFFB45309)
@@ -1290,24 +1418,38 @@ private fun AdminUserItemCard(
               }
             }
 
-            Text(
-              text = "📞 WhatsApp: ${user.usernameOrPhone}",
-              fontSize = 11.sp,
-              color = Color(0xFF475569)
-            )
-            if (!isAdminAccount) {
+            if (isInstalledOnly) {
               Text(
-                text = "🏫 පාසල: ${user.school.ifBlank { "සඳහන් කර නැත" }}",
+                text = "📱 උපාංගය: ${user.boundDeviceName ?: "Android Device"} • ID: ${user.usernameOrPhone}",
                 fontSize = 10.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = if (user.school.isNotBlank()) Color(0xFF1E3A8A) else Color(0xFF94A3B8)
+                color = Color(0xFF0369A1)
               )
+              Text(
+                text = "ℹ️ තත්ත්වය: යෙදුම ඩවුන්ලෝඩ් කර විවෘත කර ඇත (තවම ලියාපදිංචි වී නැත)",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color(0xFF475569)
+              )
+            } else {
+              Text(
+                text = "📞 WhatsApp: ${user.usernameOrPhone}",
+                fontSize = 11.sp,
+                color = Color(0xFF475569)
+              )
+              if (!isAdminAccount) {
+                Text(
+                  text = "🏫 පාසල: ${user.school.ifBlank { "සඳහන් කර නැත" }}",
+                  fontSize = 10.5.sp,
+                  fontWeight = FontWeight.Medium,
+                  color = if (user.school.isNotBlank()) Color(0xFF1E3A8A) else Color(0xFF94A3B8)
+                )
+              }
             }
           }
         }
 
-        // WhatsApp Direct Link Button for Student Contact
-        if (!isAdminAccount && user.usernameOrPhone.isNotBlank()) {
+        // WhatsApp Direct Link Button for Student Contact (Only for registered student requests, not install placeholders)
+        if (!isAdminAccount && !isInstalledOnly && user.usernameOrPhone.isNotBlank()) {
           Surface(
             onClick = {
               val cleanNumber = user.usernameOrPhone.replace("+", "").replace(" ", "").trim()
@@ -1393,13 +1535,13 @@ private fun AdminUserItemCard(
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
       ) {
         Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-          // 1. Request Date
+          // 1. Request or Install Date
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
           ) {
             Text(
-              text = "📅 ඉල්ලුම් කළ දිනය (Request):",
+              text = if (isInstalledOnly) "📲 ඩවුන්ලෝඩ් කළ දිනය (Installed):" else "📅 ඉල්ලුම් කළ දිනය (Request):",
               fontSize = 9.5.sp,
               fontWeight = FontWeight.Medium,
               color = Color(0xFF475569)
@@ -1596,7 +1738,7 @@ private fun AdminUserItemCard(
             }
           }
         }
-      } else if (!isAdminAccount) {
+      } else if (!isAdminAccount && !isInstalledOnly) {
         Spacer(modifier = Modifier.height(6.dp))
         Surface(
           shape = RoundedCornerShape(8.dp),
@@ -1620,66 +1762,68 @@ private fun AdminUserItemCard(
         }
       }
 
-      // Grade Permissions Matrix (10 & 11 O/L)
-      Spacer(modifier = Modifier.height(8.dp))
-      Text(
-        text = "අනුමත ශ්‍රේණි (Grade Access - O/L සම්පූර්ණ ප්‍රවේශය):",
-        fontSize = 10.sp,
-        fontWeight = FontWeight.Bold,
-        color = Color(0xFF334155)
-      )
-      Spacer(modifier = Modifier.height(4.dp))
+      if (!isInstalledOnly) {
+        // Grade Permissions Matrix (10 & 11 O/L)
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+          text = "අනුමත ශ්‍රේණි (Grade Access - O/L සම්පූර්ණ ප්‍රවේශය):",
+          fontSize = 10.sp,
+          fontWeight = FontWeight.Bold,
+          color = Color(0xFF334155)
+        )
+        Spacer(modifier = Modifier.height(4.dp))
 
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-      ) {
-        listOf("10", "11").forEach { gradeNum ->
-          val isGranted = user.isApproved || user.approvedGrades.any { it.contains(gradeNum) }
-          Surface(
-            onClick = { onToggleGrade(gradeNum) },
-            shape = RoundedCornerShape(8.dp),
-            color = if (isGranted) Color(0xFF15803D) else Color(0xFFE2E8F0),
-            border = BorderStroke(1.dp, if (isGranted) Color(0xFF16A34A) else Color(0xFFCBD5E1)),
-            modifier = Modifier.weight(1f)
-          ) {
-            Row(
-              modifier = Modifier.padding(vertical = 6.dp),
-              horizontalArrangement = Arrangement.Center,
-              verticalAlignment = Alignment.CenterVertically
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          listOf("10", "11").forEach { gradeNum ->
+            val isGranted = user.isApproved || user.approvedGrades.any { it.contains(gradeNum) }
+            Surface(
+              onClick = { onToggleGrade(gradeNum) },
+              shape = RoundedCornerShape(8.dp),
+              color = if (isGranted) Color(0xFF15803D) else Color(0xFFE2E8F0),
+              border = BorderStroke(1.dp, if (isGranted) Color(0xFF16A34A) else Color(0xFFCBD5E1)),
+              modifier = Modifier.weight(1f)
             ) {
-              Icon(
-                imageVector = if (isGranted) Icons.Default.Check else Icons.Default.Lock,
-                contentDescription = null,
-                tint = if (isGranted) Color.White else Color(0xFF64748B),
-                modifier = Modifier.size(12.dp)
-              )
-              Spacer(modifier = Modifier.width(4.dp))
-              Text(
-                text = "$gradeNum ශ්‍රේණිය",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-                color = if (isGranted) Color.White else Color(0xFF475569)
-              )
+              Row(
+                modifier = Modifier.padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Icon(
+                  imageVector = if (isGranted) Icons.Default.Check else Icons.Default.Lock,
+                  contentDescription = null,
+                  tint = if (isGranted) Color.White else Color(0xFF64748B),
+                  modifier = Modifier.size(12.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                  text = "$gradeNum ශ්‍රේණිය",
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.Bold,
+                  textAlign = TextAlign.Center,
+                  color = if (isGranted) Color.White else Color(0xFF475569)
+                )
+              }
             }
           }
         }
-      }
 
-      // Quick Combo Button
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(top = 4.dp),
-        horizontalArrangement = Arrangement.End
-      ) {
-        TextButton(
-          onClick = onGrantOlCombo,
-          contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-          modifier = Modifier.height(24.dp)
+        // Quick Combo Button
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
+          horizontalArrangement = Arrangement.End
         ) {
-          Text("⭐ 10+11 O/L සම්පූර්ණ ප්‍රවේශය (Full Access)", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1D4ED8))
+          TextButton(
+            onClick = onGrantOlCombo,
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+            modifier = Modifier.height(24.dp)
+          ) {
+            Text("⭐ 10+11 O/L සම්පූර්ණ ප්‍රවේශය (Full Access)", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1D4ED8))
+          }
         }
       }
 
@@ -1691,7 +1835,22 @@ private fun AdminUserItemCard(
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically
         ) {
-          if (!user.isApproved || user.isApprovalExpired()) {
+          if (isInstalledOnly) {
+            Surface(
+              shape = RoundedCornerShape(8.dp),
+              color = Color(0xFFE0F2FE),
+              border = BorderStroke(1.dp, Color(0xFF7DD3FC)),
+              modifier = Modifier.weight(1f).padding(end = 8.dp)
+            ) {
+              Text(
+                text = "📲 නව ඩවුන්ලෝඩ් වාර්තාවකි — ලියාපදිංචි වූ විට ස්වයංක්‍රීයව යාවත්කාලීන වේ.",
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFF0369A1),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+              )
+            }
+          } else if (!user.isApproved || user.isApprovalExpired()) {
             Button(
               onClick = { showApproveConfirmDialog = true },
               colors = ButtonDefaults.buttonColors(containerColor = if (user.isApprovalExpired()) Color(0xFFDC2626) else Color(0xFF059669)),
@@ -2173,6 +2332,23 @@ private fun AdminSettingsSection(
           Icon(Icons.Default.CloudUpload, contentDescription = "Update Link", modifier = Modifier.size(16.dp))
           Spacer(modifier = Modifier.width(6.dp))
           Text("GitHub ලින්ක් එක යාවත්කාලීන කරන්න (Update Share Link)", fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        OutlinedButton(
+          onClick = { openDirectDownloadUrl(context, NEW_DIRECT_DOWNLOAD_URL) },
+          shape = RoundedCornerShape(10.dp),
+          border = BorderStroke(1.dp, Color(0xFF1E3A8A)),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF1E3A8A)),
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .testTag("admin_new_direct_download_button")
+        ) {
+          Icon(Icons.Default.Download, contentDescription = "Direct Download", modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text("⬇️ Direct Download APK (සෘජු බාගත කිරීම)", fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
         }
       }
     }
